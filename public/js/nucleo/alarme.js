@@ -1,6 +1,6 @@
 // Som alto dos lembretes e notificações.
 // Com o app aberto, toca até a pessoa responder. Com o app fechado, quem toca é a notificação do celular.
-import { api, estado, html, acoes, abrir, fechar, guardar, recarregar } from './base.js';
+import { api, estado, html, acoes, abrir, fechar, guardar, recarregar, carregarFotos } from './base.js';
 
 let som = null, repete = null;
 function apitar() {
@@ -35,6 +35,8 @@ export async function conferirAvisos() {
   const r = await api('GET', '/avisos'), noChat = !!document.getElementById('chat-lista');
   estado.naoLidos = r.avisos.filter((a) => !a.lido && !(noChat && a.link === 'chat')).length;
   estado.chat = noChat ? 0 : r.chat;
+  // foto nova de alguém da casa: atualiza a tela, menos se a pessoa estiver preenchendo algo
+  if (await carregarFotos(r.fotos) && !document.querySelector('.caixa, form[data-f]')) recarregar();
   numero('.sino i', estado.naoLidos); numero('.menu .n-chat', estado.chat);
   const total = estado.naoLidos + estado.chat;
   if (navigator.setAppBadge) (total ? navigator.setAppBadge(total) : navigator.clearAppBadge()).catch(() => {});

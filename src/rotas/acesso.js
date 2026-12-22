@@ -5,6 +5,7 @@ import { normalizarTelefone } from '../pix.js';
 import { avisarAdmins } from '../avisos.js';
 import { novoCodigo } from '../protecao.js';
 import { redividirAutomaticas } from './contas.js';
+import { lerFoto, guardarFoto } from '../fotos.js';
 
 const haCasa = (env) => env.DB.prepare('SELECT id FROM casas LIMIT 1').first();
 const ehLocal = (url) => /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(url.hostname);
@@ -45,12 +46,13 @@ export default [
     if (await haCasa(env)) throw new Erro('A casa já foi criada. Entre com o seu acesso.');
     // Na internet, só quem tem o código de instalação consegue criar a primeira casa.
     if (!ehLocal(url) && !env.demo && (!env.CODIGO_INSTALACAO || corpo.codigo !== env.CODIGO_INSTALACAO)) throw new Erro('Código de instalação incorreto.', 403);
-    const casa = texto(corpo.casa, 'nome da casa', 60), nome = texto(corpo.nome, 'seu nome', 60);
+    const casa = texto(corpo.casa, 'nome da casa', 60), nome = texto(corpo.nome, 'seu nome', 60), foto = lerFoto(corpo.foto);
     const { email, telefone } = contato(corpo);
     const senha = await criarHash(corpo.senha);
     const c = await env.DB.prepare('INSERT INTO casas (nome, codigo, criado_em) VALUES (?,?,?)').bind(casa, novoCodigo(), agora()).run();
     const u = await env.DB.prepare("INSERT INTO usuarios (casa_id, nome, email, telefone, senha, papel, autonomo, criado_em) VALUES (?,?,?,?,?,'admin',?,?)")
       .bind(c.meta.last_row_id, nome, email, telefone, senha, corpo.autonomo ? 1 : 0, agora()).run();
+    if (foto) await guardarFoto(env, c.meta.last_row_id, u.meta.last_row_id, foto);
     return json({ ok: true }, 200, await abrirSessao(req, env, u.meta.last_row_id));
   }, 'acesso'],
 
@@ -73,11 +75,12 @@ export default [
     const codigo = String(corpo.codigo || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     const casa = codigo.length === 6 ? await env.DB.prepare('SELECT id FROM casas WHERE codigo = ?').bind(codigo).first() : null;
     if (!casa) throw new Erro('Código da casa incorreto. Peça o código a um administrador.');
-    const nome = texto(corpo.nome, 'seu nome', 60), { email, telefone } = contato(corpo), senha = await criarHash(corpo.senha);
+    const nome = texto(corpo.nome, 'seu nome', 60), { email, telefone } = contato(corpo), foto = lerFoto(corpo.foto), senha = await criarHash(corpo.senha);
     const fila = await env.DB.prepare('SELECT COUNT(*) AS n FROM usuarios WHERE casa_id = ? AND pendente = 1').bind(casa.id).first();
     if (fila.n >= 10) throw new Erro('Há muitos pedidos aguardando nesta casa. Fale com o administrador.', 429);
     try {
-      await env.DB.prepare('INSERT INTO usuarios (casa_id, nome, email, telefone, senha, ativo, pendente, criado_em) VALUES (?,?,?,?,?,0,1,?)').bind(casa.id, nome, email, telefone, senha, agora()).run();
+      const novo = await env.DB.prepare('INSERT INTO usuarios (casa_id, nome, email, telefone, senha, ativo, pendente, criado_em) VALUES (?,?,?,?,?,0,1,?)').bind(casa.id, nome, email, telefone, senha, agora()).run();
+      if (foto) await guardarFoto(env, casa.id, novo.meta.last_row_id, foto);
     } catch (e) {
       if (/UNIQUE/.test(String(e && e.message))) throw new Erro('Já existe um cadastro com esse e-mail ou WhatsApp. Se for seu, use "Esqueci minha senha".');
       throw e;
@@ -101,7 +104,7 @@ export default [
   // Cadastro pelo convite: entra direto, sem aprovação. O link deixa de valer.
   ['POST', '/convite/usar', 'livre', async ({ env, req, corpo }) => {
     const c = await acharConvite(env, corpo.token);
-    const nome = texto(corpo.nome, 'seu nome', 60), { email, telefone } = contato(corpo), senha = await criarHash(corpo.senha);
+    const nome = texto(corpo.nome, 'seu nome', 60), { email, telefone } = contato(corpo), foto = lerFoto(corpo.foto), senha = await criarHash(corpo.senha);
     const marca = await env.DB.prepare('UPDATE convites SET usado_em = ? WHERE token = ? AND usado_em IS NULL').bind(agora(), c.token).run();
     if (!marca.meta.changes) throw new Erro('Este convite já foi usado. Peça outro ao administrador.');
     let id;
@@ -113,6 +116,7 @@ export default [
       throw e;
     }
     await env.DB.prepare('UPDATE convites SET usado_por = ? WHERE token = ?').bind(id, c.token).run();
+    if (foto) await guardarFoto(env, c.casa_id, id, foto);
     await redividirAutomaticas(env, c.casa_id);
     await avisarAdmins(env, c.casa_id, { titulo: `${nome} entrou na casa pelo convite`, texto: 'O cadastro já está liberado. As contas automáticas em aberto foram divididas de novo.', link: 'moradores' });
     return json({ ok: true }, 200, await abrirSessao(req, env, id));
@@ -138,9 +142,10 @@ export default [
 
   ['POST', '/nova-senha', 'livre', async ({ env, req, corpo }) => {
     const t = await resumo(String(corpo.token || ''));
-    const l = await env.DB.prepare('SELECT l.usuario_id FROM links_senha l JOIN usuarios u ON u.id = l.usuario_id WHERE l.token = ? AND l.expira > ? AND u.ativo = 1').bind(t, Date.now()).first();
+    const l = await env.DB.prepare('SELECT l.usuario_id, u.casa_id FROM links_senha l JOIN usuarios u ON u.id = l.usuario_id WHERE l.token = ? AND l.expira > ? AND u.ativo = 1').bind(t, Date.now()).first();
     if (!l) throw new Erro('Este link já foi usado ou venceu. Peça um novo ao administrador.');
-    const senha = await criarHash(corpo.senha);
+    const foto = lerFoto(corpo.foto), senha = await criarHash(corpo.senha);
+    if (foto) await guardarFoto(env, l.casa_id, l.usuario_id, foto);
     await env.DB.batch([
       env.DB.prepare('UPDATE usuarios SET senha = ?, tentativas = 0, bloqueado_ate = 0 WHERE id = ?').bind(senha, l.usuario_id),
       env.DB.prepare('DELETE FROM links_senha WHERE usuario_id = ?').bind(l.usuario_id),

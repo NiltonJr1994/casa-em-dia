@@ -98,6 +98,16 @@ acoes.removerChaveSim = async (b) => { await api('DELETE', '/chaves/' + b.datase
 
 // ---------- casa e histórico ----------
 export const casa = () => html`${volta}<div class="topo"><h1>Dados da casa</h1></div><form data-f="casa" class="cartao cad"><label class="toda">Nome da casa<input name="nome" required maxlength="60" value="${estado.eu.casa.nome}"></label><label class="marca toda"><input type="checkbox" name="sabado_util" ${marcado(estado.eu.casa.sabado_util)}> Contar sábado como dia útil no salário</label><p class="nota toda">Use se as empresas de vocês pagam contando o sábado. Os feriados nacionais já são descontados; os da cidade e do estado, não.</p><div class="acoes-form"><p class="erro" role="alert"></p><button type="submit">Salvar</button></div></form>`;
+// Regras de lembrete: quando e com que frequência os moradores são avisados de pagar.
+export const regrasLembrete = () => { const r = estado.eu.casa.lembretes; return html`${volta}<div class="topo"><h1>Lembretes de pagamento</h1></div><form data-f="regrasLembrete" class="cartao cad">
+  <p class="nota toda">Vale para todos os moradores. Cada lembrete chega como notificação e toca o alarme se o app estiver aberto. Quem já pagou não é lembrado.</p>
+  <label class="marca toda"><input type="checkbox" name="salario" ${marcado(r.salario)}> No dia em que o salário da pessoa cai</label>
+  <fieldset class="toda"><legend>Antes do vencimento</legend><div class="gente">${[7, 5, 3, 2, 1].map((n) => html`<label class="marca"><input type="checkbox" name="antes_${n}" ${marcado(r.antes.includes(n))}> ${n === 1 ? '1 dia antes' : n + ' dias antes'}</label>`)}</div></fieldset>
+  <label class="marca toda"><input type="checkbox" name="dia" ${marcado(r.dia)}> No dia do vencimento</label>
+  <label>Depois de vencer<select name="atraso">${opcoes([[1, 'Lembrar todos os dias'], [2, 'Lembrar a cada 2 dias'], [3, 'Lembrar a cada 3 dias'], [7, 'Lembrar uma vez por semana'], [0, 'Não lembrar']], r.atraso)}</select></label>
+  <label>Quantas vezes por dia<select name="vezes">${opcoes([[1, 'Uma vez, às 8h'], [2, 'Duas vezes, às 8h e às 18h']], r.vezes)}</select><small>O lembrete das 18h só sai para conta que vence hoje ou está atrasada.</small></label>
+  <div class="acoes-form"><p class="erro" role="alert"></p><button type="submit">Salvar</button></div></form>`; };
+envios.regrasLembrete = async (d) => { await api('PUT', '/casa/lembretes', d); estado.eu = await api('GET', '/eu'); recado('Regras de lembrete salvas.'); recarregar(); };
 envios.casa = async (d) => { await api('PUT', '/casa', d); estado.eu = await api('GET', '/eu'); recado('Dados salvos.'); recarregar(); };
 export async function historico() {
   const { historico: l } = await api('GET', '/historico');

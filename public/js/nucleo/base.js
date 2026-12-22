@@ -2,7 +2,7 @@
 // formatar valores e datas, janela por cima, botões e formulários.
 export const estado = { eu: null, naoLidos: 0, chat: 0 };
 // Quem fez e como falar com quem fez. Aparece na entrada e em Mais > Sobre.
-export const SOBRE = { versao: '0.4.0', empresa: 'N. J. Softwares', site: 'https://njsoftwares.com.br', contato: 'contato@njsoftwares.com.br' };
+export const SOBRE = { versao: '0.5.0', empresa: 'N. J. Softwares', site: 'https://njsoftwares.com.br', contato: 'contato@njsoftwares.com.br' };
 
 // html`...` monta a tela e já protege contra código digitado por alguém em um campo.
 class Pronto { constructor(t) { this.t = t; } toString() { return this.t; } }
@@ -69,14 +69,27 @@ export function recado(t, ruim) {
 const tracos = {
   inicio: 'M4 11 12 4l8 7M6 10v10h12V10M10 20v-6h4v6', contas: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', gastos: 'M4 7h16v12H4zM4 7l3-3h10v3M15 13h2',
   relatorio: 'M5 20V11M12 20V4M19 20v-6', mais: 'M5 7h14M5 12h14M5 17h14', menu: 'M4 6h16M4 12h16M4 18h16', sino: 'M6 17V11a6 6 0 0 1 12 0v6l2 1H4zM10 21h4',
-  chat: 'M4 5h16v11H9l-5 4z', anexo: 'M8 12l6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7l7-7', antes: 'M15 5l-7 7 7 7', depois: 'M9 5l7 7-7 7', fechar: 'M6 6l12 12M18 6L6 18',
+  chat: 'M4 5h16v11H9l-5 4z', anexo: 'M8 12l6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7l7-7', pessoa: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 3.5-6 8-6s8 2 8 6', antes: 'M15 5l-7 7 7 7', depois: 'M9 5l7 7-7 7', fechar: 'M6 6l12 12M18 6L6 18',
   certo: 'M5 13l4 4L19 7', relogio: 'M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18', mais1: 'M12 5v14M5 12h14', busca: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14M20 20l-4-4',
   rosto: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5v.5M15 9.5v.5', enviar: 'M4 12l16-8-6 16-3-7z', lixo: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13',
 };
 export const icone = (n, pequeno) => cru('<svg class="ic' + (pequeno ? ' p' : '') + '" viewBox="0 0 24 24" aria-hidden="true"><path d="' + tracos[n] + '"/></svg>');
 
-// Bolinha com as iniciais da pessoa. A cor depende do número dela, então é sempre a mesma.
-export const avatar = (nome, id, pequeno) => { const p = String(nome || '?').trim().split(/\s+/); return html`<span class="av c${(id || 0) % 6}${pequeno ? ' mini' : ''}" aria-hidden="true">${(p[0][0] + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase()}</span>`; };
+// Fotos de perfil: baixadas uma vez e guardadas aqui. { número da pessoa: endereço da imagem }
+const fotos = new Map(), versoes = new Map();
+export async function carregarFotos(mapa) {
+  mapa = mapa || {};
+  let mudou = false;
+  for (const id of [...fotos.keys()]) if (!mapa[id]) { URL.revokeObjectURL(fotos.get(id)); fotos.delete(id); versoes.delete(id); mudou = true; }
+  await Promise.all(Object.keys(mapa).map(async (k) => {
+    const id = +k;
+    if (versoes.get(id) === mapa[k]) return;
+    try { const b = await api('GET', `/fotos/${id}?v=${mapa[k]}`); if (fotos.has(id)) URL.revokeObjectURL(fotos.get(id)); fotos.set(id, URL.createObjectURL(b)); versoes.set(id, mapa[k]); mudou = true; } catch (e) { /* fica com as iniciais */ }
+  }));
+  return mudou;
+}
+// Bolinha da pessoa: a foto de perfil ou, se não houver, as iniciais. A cor depende do número dela, então é sempre a mesma.
+export const avatar = (nome, id, tamanho) => { const p = String(nome || '?').trim().split(/\s+/), f = fotos.get(id); return html`<span class="av c${(id || 0) % 6}${tamanho === 'grande' ? ' grande' : tamanho ? ' mini' : ''}" aria-hidden="true">${(p[0][0] + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase()}${f ? html`<img src="${f}" alt="">` : ''}</span>`; };
 export const SIT = { pendente: 'Falta pagar', informado: 'Aguardando conferir', pago: 'Pago' };
 const SIT_ICONE = { pago: 'certo', informado: 'relogio' };
 export const chip = (status, texto) => html`<em class="chip ${status}">${SIT_ICONE[status] ? icone(SIT_ICONE[status], 1) : ''}${texto || SIT[status]}</em>`;
@@ -118,8 +131,10 @@ document.addEventListener('submit', async (e) => {
   });
   botao.disabled = true; if (erro) erro.textContent = '';
   try {
-    const arq = f.querySelector('input[type=file]');
+    const arq = f.querySelector('input[type=file]:not([data-foto])');
     if (arq && arq.files[0]) d.anexo_id = await enviarArquivo(arq.files[0]);
+    const retrato = f.querySelector('input[data-foto]');
+    if (retrato && retrato.files[0]) d.foto = await reduzirFoto(retrato.files[0]);
     await envios[f.dataset.f](d, f);
   } catch (x) { if (erro && document.contains(erro)) { erro.textContent = x.message; erro.scrollIntoView({ block: 'nearest' }); } else recado(x.message, true); }
   botao.disabled = false;
@@ -134,7 +149,16 @@ document.addEventListener('keydown', (e) => {
     if (e.shiftKey && (document.activeElement === l[0] || document.activeElement.id === 'jt')) { e.preventDefault(); l[l.length - 1].focus(); } else if (!e.shiftKey && document.activeElement === l[l.length - 1]) { e.preventDefault(); l[0].focus(); }
   }
 });
-document.addEventListener('change', (e) => { if (e.target.type === 'file') { const s = e.target.closest('label').querySelector('span'); s.textContent = e.target.files[0] ? e.target.files[0].name : s.dataset.t; } });
+document.addEventListener('change', (e) => {
+  if (e.target.type !== 'file') return;
+  const rot = e.target.closest('label'), s = rot.querySelector('span[data-t]'), a = e.target.files[0];
+  if (e.target.dataset.foto === undefined) { s.textContent = a ? a.name : s.dataset.t; return; }
+  // foto de perfil: mostra como vai ficar
+  const bola = rot.querySelector('.av'), velha = bola.querySelector('img.previa');
+  if (velha) { URL.revokeObjectURL(velha.src); velha.remove(); }
+  if (a) { const i = document.createElement('img'); i.className = 'previa'; i.alt = ''; i.src = URL.createObjectURL(a); bola.appendChild(i); }
+  s.textContent = a ? 'Foto escolhida. Toque para trocar.' : s.dataset.t;
+});
 
 // Campo "Buscar": esconde da lista o que não combina com o texto digitado (sem ligar para acentos).
 const semAcento = (t) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -164,6 +188,20 @@ async function enviarArquivo(a) {
   if (b.size > 1200000) throw new Error('O arquivo passa de 1,2 MB. Tire uma foto ou captura de tela dele.');
   return (await api('POST', '/anexos', { nome: a.name, dados: await base64(b) })).id;
 }
+// Foto de perfil: corta um quadrado no meio e reduz para 192 pontos. Fica com uns 10 KB.
+async function reduzirFoto(a) {
+  if (!/^image\//.test(a.type)) throw new Error('Escolha uma foto.');
+  const u = URL.createObjectURL(a), i = new Image();
+  await new Promise((ok, ruim) => { i.onload = ok; i.onerror = () => ruim(new Error('Não foi possível abrir essa foto. Tente outra.')); i.src = u; });
+  const lado = Math.min(i.naturalWidth, i.naturalHeight), c = document.createElement('canvas');
+  c.width = c.height = 192;
+  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 192, 192);
+  x.drawImage(i, (i.naturalWidth - lado) / 2, (i.naturalHeight - lado) / 2, lado, lado, 0, 0, 192, 192);
+  URL.revokeObjectURL(u);
+  return c.toDataURL('image/jpeg', 0.82).split(',')[1];
+}
+// Campo para escolher a foto de perfil, com a bolinha mostrando como fica.
+export const campoFoto = (nome, id, t = 'Foto de perfil (opcional)') => html`<label class="arquivo campo-foto toda">${nome ? avatar(nome, id, 'grande') : html`<span class="av c5 grande" aria-hidden="true">${icone('pessoa')}</span>`}<span data-t="${t}">${t}</span><input type="file" accept="image/*" data-foto></label>`;
 export const campoArquivo = (t) => html`<label class="arquivo">${icone('anexo')}<span data-t="${t}">${t}</span><input type="file" accept="image/*,application/pdf"></label>`;
 acoes.verAnexo = async (b) => {
   const f = await api('GET', '/anexos/' + b.dataset.id), u = URL.createObjectURL(f);

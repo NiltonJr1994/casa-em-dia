@@ -4,6 +4,7 @@ import { hoje, somarDias, somarMeses, diasEntre, dataNoMes, diaDeReceber, br } f
 import { avisar, avisarAdmins } from './avisos.js';
 import { agora, reais } from './util.js';
 import { dividirConta } from './rotas/contas.js';
+import { lembretesDe } from './fotos.js';
 
 async function criarFixas(env, casaId, m) {
   const { results } = await env.DB.prepare(`SELECT f.* FROM contas_fixas f WHERE f.casa_id = ? AND f.ativo = 1
@@ -33,15 +34,16 @@ export async function rotinaDaCasa(env, casa, periodo = 'dia') {
   const { results } = await env.DB.prepare(`SELECT SUM(q.valor) AS valor, c.descricao, c.vencimento, u.id, u.recebe_tipo, u.recebe_dia FROM cotas q
     JOIN contas c ON c.id = q.conta_id JOIN usuarios u ON u.id = q.pagador_id
     WHERE c.casa_id = ? AND c.excluida = 0 AND q.status = 'pendente' AND u.ativo = 1 GROUP BY c.id, u.id ORDER BY c.vencimento`).bind(casa.id).all();
-  const porPessoa = new Map();
+  const porPessoa = new Map(), regra = lembretesDe(casa);
   for (const q of results) porPessoa.set(q.id, [...(porPessoa.get(q.id) || []), q]);
   for (const [id, cotas] of porPessoa) {
-    const recebeHoje = diaDeReceber(cotas[0], m, casa.sabado_util) === h;
-    const perto = (q) => [3, 1, 0].includes(diasEntre(h, q.vencimento)) || q.vencimento < h;
+    const recebeHoje = !!regra.salario && diaDeReceber(cotas[0], m, casa.sabado_util) === h;
+    // Regras da casa: dias antes do vencimento, no dia, e de quantos em quantos dias depois de vencer.
+    const perto = (q) => { const n = diasEntre(h, q.vencimento); return n > 0 ? regra.antes.includes(n) : n === 0 ? !!regra.dia : regra.atraso > 0 && (-n - 1) % regra.atraso === 0; };
     if (!recebeHoje && !cotas.some(perto)) continue;
-    // À noite só insiste no que vence hoje ou já venceu.
-    if (periodo === 'noite' && !cotas.some((q) => q.vencimento <= h)) continue;
-    const lista = recebeHoje ? cotas : cotas.filter((q) => q.vencimento <= somarDias(h, 3));
+    // À noite só insiste no que vence hoje ou já venceu, e só se a casa pediu dois lembretes por dia.
+    if (periodo === 'noite' && (regra.vezes < 2 || !cotas.some((q) => q.vencimento <= h && perto(q)))) continue;
+    const lista = recebeHoje ? cotas : cotas.filter((q) => q.vencimento <= somarDias(h, Math.max(0, ...regra.antes)));
     const total = reais(lista.reduce((s, q) => s + q.valor, 0));
     await avisar(env, id, {
       chave: `lembrete:${id}:${h}:${periodo}`, alarme: 1, link: 'inicio',
@@ -57,7 +59,7 @@ export async function rotinaDaCasa(env, casa, periodo = 'dia') {
 export async function rotinaSeFaltar(env, usuario) {
   const chave = `rotina:${usuario.casa_id}`, h = hoje();
   const r = await env.DB.prepare('INSERT INTO config (chave, valor) VALUES (?1, ?2) ON CONFLICT(chave) DO UPDATE SET valor = ?2 WHERE valor <> ?2').bind(chave, h).run();
-  if (r.meta.changes) await rotinaDaCasa(env, { id: usuario.casa_id, sabado_util: usuario.sabado_util });
+  if (r.meta.changes) await rotinaDaCasa(env, { id: usuario.casa_id, sabado_util: usuario.sabado_util, lembra_salario: usuario.lembra_salario, lembra_antes: usuario.lembra_antes, lembra_dia: usuario.lembra_dia, lembra_atraso: usuario.lembra_atraso, lembra_vezes: usuario.lembra_vezes });
 }
 
 export async function rotinaGeral(env, periodo) {

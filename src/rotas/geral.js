@@ -5,6 +5,7 @@ import { contato } from './acesso.js';
 import { avisar, chavePublica, enderecoPushValido } from '../avisos.js';
 import { hoje } from '../datas.js';
 import { novoCodigo } from '../protecao.js';
+import { lerFoto, guardarFoto, fotosDaCasa, lembretesDe } from '../fotos.js';
 
 export const registrar = (env, eu, t) => env.DB.prepare('INSERT INTO historico (casa_id, usuario_id, texto, criado_em) VALUES (?,?,?,?)').bind(eu.casa_id, eu.id, t, agora()).run();
 
@@ -26,7 +27,8 @@ export default [
     if (eu.papel === 'admin' && !codigo) { codigo = novoCodigo(); await env.DB.prepare('UPDATE casas SET codigo = ? WHERE id = ? AND codigo IS NULL').bind(codigo, eu.casa_id).run(); }
     return {
     id: eu.id, nome: eu.nome, email: eu.email, telefone: eu.telefone, papel: eu.papel, autonomo: eu.autonomo, recebe_tipo: eu.recebe_tipo, recebe_dia: eu.recebe_dia,
-    casa: { nome: eu.casa_nome, sabado_util: eu.sabado_util, codigo }, hoje: hoje(), categorias: CATEGORIAS,
+    casa: { nome: eu.casa_nome, sabado_util: eu.sabado_util, codigo, lembretes: lembretesDe(eu) }, hoje: hoje(), categorias: CATEGORIAS,
+    fotos: await fotosDaCasa(env, eu.casa_id),
     };
   }],
   ['PUT', '/eu', 'logado', async ({ env, eu, corpo }) => {
@@ -34,6 +36,23 @@ export default [
     if (!Number.isInteger(dia) || dia < 1 || dia > (tipo === 'util' ? 15 : 31)) throw new Erro('Confira o dia em que você recebe.');
     await env.DB.prepare('UPDATE usuarios SET nome=?, email=?, telefone=?, autonomo=?, recebe_tipo=?, recebe_dia=? WHERE id=?').bind(texto(corpo.nome, 'nome', 60), email, telefone, corpo.autonomo ? 1 : 0, tipo, dia, eu.id).run()
       .catch((e) => { throw /UNIQUE/.test(e.message) ? new Erro('Já existe alguém com esse e-mail ou WhatsApp.') : e; });
+  }],
+  // Foto de perfil: aparece para todos os moradores ao lado do nome.
+  ['PUT', '/eu/foto', 'logado', async ({ env, eu, corpo }) => {
+    const f = lerFoto(corpo.foto);
+    if (!f) throw new Erro('Escolha uma foto.');
+    await guardarFoto(env, eu.casa_id, eu.id, f);
+    return { fotos: await fotosDaCasa(env, eu.casa_id) };
+  }],
+  ['DELETE', '/eu/foto', 'logado', async ({ env, eu }) => {
+    await env.DB.prepare('DELETE FROM fotos WHERE usuario_id = ?').bind(eu.id).run();
+    return { fotos: await fotosDaCasa(env, eu.casa_id) };
+  }],
+  ['GET', '/fotos/:id', 'logado', async ({ env, eu, id }) => {
+    const f = await env.DB.prepare('SELECT dados FROM fotos WHERE usuario_id = ? AND casa_id = ?').bind(id, eu.casa_id).first();
+    if (!f) throw new Erro('Foto não encontrada.', 404);
+    // O endereço leva a versão da foto (?v=), então o navegador pode guardar por muito tempo.
+    return new Response(Uint8Array.from(atob(f.dados), (c) => c.charCodeAt(0)), { headers: { 'Content-Type': 'image/jpeg', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=31536000, immutable', 'Content-Security-Policy': "default-src 'none'" } });
   }],
   ['POST', '/eu/senha', 'logado', async ({ env, req, eu, corpo }) => {
     if (!(await conferirSenha(corpo.atual, eu.senha)).certa) throw new Erro('A senha atual não confere.');
@@ -47,6 +66,7 @@ export default [
   ['GET', '/avisos', 'logado', async ({ env, eu }) => ({
     avisos: (await env.DB.prepare('SELECT id, alarme, titulo, texto, link, lido, criado_em FROM avisos WHERE usuario_id = ? ORDER BY id DESC LIMIT 40').bind(eu.id).all()).results,
     // mensagens do chat que a pessoa ainda não viu
+    fotos: await fotosDaCasa(env, eu.casa_id),
     chat: (await env.DB.prepare('SELECT COUNT(*) AS n FROM mensagens WHERE casa_id = ?1 AND usuario_id <> ?2 AND apagada = 0 AND id > COALESCE((SELECT ultima FROM chat_lido WHERE usuario_id = ?2), 0)').bind(eu.casa_id, eu.id).first()).n,
   })],
   ['POST', '/avisos/lidos', 'logado', async ({ env, eu }) => { await env.DB.prepare('UPDATE avisos SET lido = 1 WHERE usuario_id = ? AND lido = 0').bind(eu.id).run(); }],

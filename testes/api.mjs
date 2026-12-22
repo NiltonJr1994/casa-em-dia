@@ -106,6 +106,27 @@ try {
   certo('cadastro pelo convite entra direto', (await dudu('POST', '/convite/usar', { token: conv, nome: 'Dudu', email: 'dudu@x.com', senha: 'senhadodudu1' })).s === 200 && (await dudu('GET', '/eu')).nome === 'Dudu');
   certo('convite vale uma vez só', (await fora('POST', '/convite/usar', { token: conv, nome: 'Outro', email: 'o@x.com', senha: 'senhadooutro1' })).s === 400);
   certo('admin é avisado da entrada', (await adm('GET', '/avisos')).avisos.some((a) => a.titulo === 'Dudu entrou na casa pelo convite'));
+  // foto de perfil
+  const jpgP = '/9j/' + 'A'.repeat(400), duduId = (await dudu('GET', '/eu')).id;
+  certo('sem foto no começo', Object.keys((await dudu('GET', '/eu')).fotos).length === 0 && (await ana('GET', `/fotos/${duduId}`)).s === 404);
+  certo('foto que não é JPEG é recusada', (await dudu('PUT', '/eu/foto', { foto: 'iVBORw0KGgoAAAA' })).s === 400 && (await dudu('PUT', '/eu/foto', { foto: '/9j/' + 'A'.repeat(90000) })).s === 400 && (await dudu('PUT', '/eu/foto', {})).s === 400);
+  certo('salva a foto', (await dudu('PUT', '/eu/foto', { foto: jpgP })).fotos[duduId] === 1);
+  certo('foto não abre sem login', (await fora('GET', `/fotos/${duduId}?v=1`)).s === 401);
+  certo('os outros moradores veem a foto', (await ana('GET', `/fotos/${duduId}`)).s === 200 && (await ana('GET', '/eu')).fotos[duduId] === 1 && (await ana('GET', '/avisos')).fotos[duduId] === 1);
+  certo('trocar a foto muda a versão', (await dudu('PUT', '/eu/foto', { foto: jpgP + 'AAAA' })).fotos[duduId] === 2);
+  certo('remove a foto', (await dudu('DELETE', '/eu/foto')).fotos[duduId] === undefined && (await ana('GET', `/fotos/${duduId}`)).s === 404);
+  const convF = (await adm('POST', '/convites')).link.split('convite-')[1], fafaP = pessoa();
+  certo('foto ruim no cadastro não gasta o convite', (await fafaP('POST', '/convite/usar', { token: convF, nome: 'Fafa', email: 'fafaP@x.com', senha: 'senhadafafaP1', foto: 'xx' })).s === 400 && (await adm('GET', '/moradores')).convitesAbertos === 1);
+  certo('cadastro pelo convite já com foto', (await fafaP('POST', '/convite/usar', { token: convF, nome: 'Fafa', email: 'fafaP@x.com', senha: 'senhadafafaP1', foto: jpgP })).s === 200 && Object.keys((await fafaP('GET', '/eu')).fotos).length === 1);
+  await adm('PUT', `/moradores/${(await fafaP('GET', '/eu')).id}`, { nome: 'Fafa', email: 'fafaP@x.com', papel: 'morador', recebe_tipo: 'util', recebe_dia: 5, ativo: false });
+  // regras de lembrete
+  const regL = () => adm('GET', '/eu').then((e) => e.casa.lembretes);
+  certo('regras de lembrete padrão', JSON.stringify(await regL()) === JSON.stringify({ salario: 1, antes: [3, 1], dia: 1, atraso: 1, vezes: 2 }));
+  certo('morador não muda as regras', (await ana('PUT', '/casa/lembretes', { atraso: 1, vezes: 1 })).s === 403);
+  certo('regra inválida', (await adm('PUT', '/casa/lembretes', { atraso: 4, vezes: 2 })).s === 400 && (await adm('PUT', '/casa/lembretes', { atraso: 1, vezes: 3 })).s === 400);
+  certo('admin muda as regras', (await adm('PUT', '/casa/lembretes', { salario: false, antes_7: true, antes_2: true, dia: false, atraso: 3, vezes: 1 })).s === 200 && JSON.stringify(await regL()) === JSON.stringify({ salario: 0, antes: [7, 2], dia: 0, atraso: 3, vezes: 1 }));
+  certo('morador vê as regras', (await ana('GET', '/eu')).casa.lembretes.atraso === 3);
+  await adm('PUT', '/casa/lembretes', { salario: true, antes_3: true, antes_1: true, dia: true, atraso: 1, vezes: 2 });
   certo('conta automática foi dividida de novo: 5 x 20,00', (await adm('GET', '/contas/' + cAuto.id)).conta.cotas.map((q) => q.valor).join() === '2000,2000,2000,2000,2000');
   certo('conta com pessoas escolhidas não mudou', (await adm('GET', '/contas/' + cFixa.id)).conta.cotas.length === 2);
   const conv2 = (await adm('POST', '/convites')).link.split('convite-')[1];
@@ -208,6 +229,13 @@ try {
   certo('relatório inválido', (await ana('GET', '/relatorio?tipo=casa&ini=2026-13-01&fim=2026-12-31')).s === 400);
   // rotina
   const cron = (hora) => fetch(U + '/cdn-cgi/handler/scheduled?cron=x&time=' + Date.parse(h + `T${hora}:00:00Z`));
+  await adm('PUT', '/casa/lembretes', { salario: false, dia: false, atraso: 0, vezes: 1 });
+  await cron(11); await new Promise((r) => setTimeout(r, 1200));
+  certo('com os lembretes desligados ninguém é lembrado', (await bia('GET', '/avisos')).avisos.filter((a) => a.titulo.match(/Falta pagar|Dia de pagamento/)).length === 0);
+  await adm('PUT', '/casa/lembretes', { salario: true, antes_3: true, antes_1: true, dia: true, atraso: 1, vezes: 1 });
+  await cron(21); await new Promise((r) => setTimeout(r, 1200));
+  certo('com um lembrete por dia, à noite não insiste', (await bia('GET', '/avisos')).avisos.filter((a) => a.titulo.match(/Falta pagar|Dia de pagamento/)).length === 0);
+  await adm('PUT', '/casa/lembretes', { salario: true, antes_3: true, antes_1: true, dia: true, atraso: 1, vezes: 2 });
   certo('rotina roda', (await cron(11)).ok);
   await cron(11); await new Promise((r) => setTimeout(r, 1200));
   const av = (await bia('GET', '/avisos')).avisos.filter((a) => a.alarme && a.titulo.match(/Falta pagar|Dia de pagamento/));

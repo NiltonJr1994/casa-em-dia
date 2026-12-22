@@ -1,5 +1,5 @@
 // Ponto de partida: descobre quem está usando e mostra a tela do endereço (#inicio, #contas...).
-import { api, html, estado, icone, acoes, fechar, recado, guardar } from './nucleo/base.js';
+import { api, html, estado, icone, acoes, fechar, recado, guardar, carregarFotos } from './nucleo/base.js';
 import { conferirAvisos } from './nucleo/alarme.js';
 import * as porta from './telas/entrar.js';
 import { inicio } from './telas/inicio.js';
@@ -16,7 +16,7 @@ const telas = [
   [/^inicio$/, inicio, 'inicio'], [/^contas$/, contas, 'contas'], [/^conta-(\d+)$/, conta, 'contas'], [/^nova-conta$/, () => formConta(), 'contas', 1], [/^editar-(\d+)$/, formConta, 'contas', 1], [/^fixas$/, fixas, 'contas', 1],
   [/^chat$/, chat, 'chat'], [/^gastos$/, () => gastos('pessoal'), 'gastos'], [/^empresa$/, () => gastos('empresa'), 'gastos'], [/^relatorio$/, relatorio, 'relatorio'], [/^avisos$/, m.avisos, ''],
   [/^mais$/, m.mais, 'mais'], [/^lembretes$/, m.lembretes, 'mais'], [/^perfil$/, m.perfil, 'mais'], [/^aparencia$/, m.aparencia, 'mais'],
-  [/^moradores$/, adm.moradores, 'mais', 1], [/^chaves$/, adm.chaves, 'mais', 1], [/^casa$/, adm.casa, 'mais', 1], [/^historico$/, adm.historico, 'mais', 1],
+  [/^moradores$/, adm.moradores, 'mais', 1], [/^chaves$/, adm.chaves, 'mais', 1], [/^casa$/, adm.casa, 'mais', 1], [/^regras-lembrete$/, adm.regrasLembrete, 'mais', 1], [/^historico$/, adm.historico, 'mais', 1],
 ];
 // No celular o menu fica embaixo com 5 itens; o Relatório aparece só no computador (e dentro de "Mais").
 const MENU = [['inicio', 'Início'], ['contas', 'Contas'], ['chat', 'Chat'], ['gastos', 'Gastos'], ['relatorio', 'Relatório', 'so-pc'], ['mais', 'Mais']];
@@ -50,7 +50,7 @@ const novidades = () => { if (!document.hidden) conferirAvisos().catch(() => {})
 
 export async function comecar() {
   m.aplicarAparencia();
-  try { estado.eu = await api('GET', '/eu'); } catch (e) {
+  try { estado.eu = await api('GET', '/eu'); await carregarFotos(estado.eu.fotos); } catch (e) {
     try { const s = await api('GET', '/situacao'); if (!s.instalada) { app.innerHTML = porta.instalar(s.pedeCodigo); return; } } catch (x) { app.innerHTML = html`<p class="carregando">${x.message}</p>`; return; }
   }
   await mostrar(); novidades();

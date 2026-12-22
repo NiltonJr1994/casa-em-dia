@@ -1,4 +1,4 @@
-# Casa em Dia (versão 0.4)
+# Casa em Dia (versão 0.5)
 
 Feito por N. J. Softwares. Contato: contato@njsoftwares.com.br
 
@@ -69,6 +69,12 @@ Sem isso, "Esqueci minha senha" avisa o administrador, que manda o link pelo Wha
 - **Feriados:** só os nacionais, Carnaval e Corpus Christi.
 - **Senhas:** a proteção foi ajustada ao plano grátis da Cloudflare. Ao vender, use o plano pago e aumente `VOLTAS` em `src/seguranca.js`.
 - **Bancos D1:** este projeto usa um banco por ambiente. O plano grátis tem limite por conta, veja quantos você já usa.
+
+## O que entrou na versão 0.5
+- **Foto de perfil:** dá para escolher uma foto ao criar o acesso (pedido de acesso, link de convite, link de primeira senha e criação da casa) e trocar ou remover em Mais > Meu perfil. Ela aparece ao lado do nome para todos da casa; sem foto, ficam as iniciais. O app corta e reduz a foto antes de enviar (cerca de 10 KB).
+- **Bolinha do nome 15% maior** em todas as telas.
+- **Lembretes de pagamento (só o administrador):** em Mais > Lembretes de pagamento você escolhe se avisa no dia do salário, quantos dias antes do vencimento (7, 5, 3, 2, 1), no dia do vencimento, de quantos em quantos dias depois de vencer e se é uma ou duas vezes por dia. Os horários são fixos: 8h e 18h.
+- Banco: migração `0005_foto_e_lembretes.sql` (aplicada sozinha pelo `INICIAR.bat` e pelo `PUBLICAR-PRODUCAO.bat`).
 
 ## O que entrou na versão 0.4
 - **Campos de valor:** é só digitar os números; a vírgula e os pontos entram sozinhos.

@@ -8,6 +8,7 @@ import { registrar } from './geral.js';
 import { ativos, redividirAutomaticas } from './contas.js';
 import { novoToken, resumo } from '../seguranca.js';
 import { novoCodigo } from '../protecao.js';
+import { DIAS_ANTES, ATRASO } from '../fotos.js';
 
 const achar = async (env, casaId, id) => {
   const u = await env.DB.prepare('SELECT * FROM usuarios WHERE id = ? AND casa_id = ?').bind(id, casaId).first();
@@ -82,6 +83,7 @@ export default [
   ['POST', '/moradores/:id/recusar', 'admin', async ({ env, eu, id }) => {
     const u = await achar(env, eu.casa_id, id);
     if (!u.pendente) throw new Erro('Este cadastro não está aguardando aprovação.');
+    await env.DB.prepare('DELETE FROM fotos WHERE usuario_id = ?').bind(id).run();
     await env.DB.prepare('DELETE FROM usuarios WHERE id = ? AND pendente = 1').bind(id).run();
     await registrar(env, eu, `recusou o pedido de acesso de ${u.nome}`);
   }],
@@ -129,6 +131,15 @@ export default [
 
   ['PUT', '/casa', 'admin', async ({ env, eu, corpo }) => {
     await env.DB.prepare('UPDATE casas SET nome = ?, sabado_util = ? WHERE id = ?').bind(texto(corpo.nome, 'nome da casa', 60), corpo.sabado_util ? 1 : 0, eu.casa_id).run();
+  }],
+
+  // Quando e com que frequência os moradores são lembrados de pagar. Só o administrador muda.
+  ['PUT', '/casa/lembretes', 'admin', async ({ env, eu, corpo }) => {
+    const antes = DIAS_ANTES.filter((n) => corpo['antes_' + n]), atraso = Number(corpo.atraso), vezes = Number(corpo.vezes);
+    if (!ATRASO.includes(atraso) || ![1, 2].includes(vezes)) throw new Erro('Confira as opções de lembrete.');
+    await env.DB.prepare('UPDATE casas SET lembra_salario = ?, lembra_antes = ?, lembra_dia = ?, lembra_atraso = ?, lembra_vezes = ? WHERE id = ?')
+      .bind(corpo.salario ? 1 : 0, antes.join(','), corpo.dia ? 1 : 0, atraso, vezes, eu.casa_id).run();
+    await registrar(env, eu, 'mudou as regras de lembrete da casa');
   }],
 
   ['GET', '/chaves', 'logado', async ({ env, eu }) => ({
