@@ -4,7 +4,7 @@ import { conferirAvisos } from './nucleo/alarme.js';
 import * as porta from './telas/entrar.js';
 import { inicio } from './telas/inicio.js';
 import { contas, conta, fixas } from './telas/contas.js';
-import { formConta } from './telas/conta-form.js';
+import { formConta, refazerParte } from './telas/conta-form.js';
 import { gastos } from './telas/gastos.js';
 import { relatorio } from './telas/relatorio.js';
 import { chat } from './telas/chat.js';
@@ -25,8 +25,9 @@ let vez = 0, anterior = null;
 
 async function mostrar() {
   const minha = ++vez, h = location.hash.slice(1);
-  const link = /^senha-([0-9a-f]{64})$/.exec(h);
+  const link = /^senha-([0-9a-f]{64})$/.exec(h), convite = /^convite-([0-9a-f]{64})$/.exec(h);
   if (link) { app.innerHTML = porta.novaSenha(link[1]); return; }
+  if (convite && !estado.eu) { const tela = await porta.convite(convite[1]); if (minha === vez) app.innerHTML = tela; return; }
   if (!estado.eu) { app.innerHTML = h === 'esqueci' ? porta.esqueci() : h === 'pedir' ? porta.pedir() : porta.entrar(); return; }
   let achou = null, t = null;
   for (const x of telas) { achou = x[0].exec(h); if (achou && (!x[3] || estado.eu.papel === 'admin')) { t = x; break; } }
@@ -39,6 +40,7 @@ async function mostrar() {
   app.innerHTML = html`<div class="casca"><header class="cima"><button class="so so-pc" data-a="menu" aria-label="Recolher ou mostrar o menu">${icone('menu')}</button><a href="#inicio" class="marca-app"><img src="icones/icone.svg" alt="" width="32" height="32"> ${estado.eu.casa.nome}</a><a class="sino" href="#avisos" aria-label="Avisos">${icone('sino')}${numero(estado.naoLidos, '')}</a></header>
     <nav class="menu" aria-label="Menu">${MENU.map((i) => html`<a href="#${i[0]}" class="${i[0] === t[2] ? 'aqui' : ''} ${i[2] || ''}" title="${i[1]}" ${i[0] === t[2] ? html`aria-current="page"` : ''}>${icone(i[0])}<span>${i[1]}</span>${i[0] === 'chat' ? numero(estado.chat, 'n-chat') : ''}</a>`)}</nav>
     <main class="${t[2] === 'chat' ? 'tela-chat' : ''}"><div class="pagina">${miolo}</div></main></div>`;
+  const fc = document.querySelector('form[data-f=conta]'); if (fc) refazerParte(fc);
   if (h !== anterior) window.scrollTo(0, 0);
   anterior = h;
 }

@@ -5,7 +5,8 @@ import { criarLinkSenha } from '../seguranca.js';
 import { normalizarChave } from '../pix.js';
 import { avisar } from '../avisos.js';
 import { registrar } from './geral.js';
-import { ativos } from './contas.js';
+import { ativos, redividirAutomaticas } from './contas.js';
+import { novoToken, resumo } from '../seguranca.js';
 import { novoCodigo } from '../protecao.js';
 
 const achar = async (env, casaId, id) => {
@@ -34,6 +35,7 @@ export default [
       (SELECT COALESCE(SUM(q.valor),0) FROM cotas q JOIN contas c ON c.id = q.conta_id WHERE q.pagador_id = u.id AND q.status = 'pendente' AND c.excluida = 0) AS devendo
       FROM usuarios u WHERE u.casa_id = ? ORDER BY u.pendente DESC, u.ativo DESC, u.nome`).bind(eu.casa_id).all();
     // Quem não é administrador só vê os nomes.
+    if (eu.papel === 'admin') return { moradores: results, convitesAbertos: (await env.DB.prepare('SELECT COUNT(*) AS n FROM convites WHERE casa_id = ? AND usado_em IS NULL AND expira > ?').bind(eu.casa_id, Date.now()).first()).n };
     return { moradores: eu.papel === 'admin' ? results : results.filter((u) => u.ativo).map((u) => ({ id: u.id, nome: u.nome, papel: u.papel, paga_por: u.paga_por, ativo: 1 })) };
   }],
 
@@ -42,6 +44,7 @@ export default [
     const r = await env.DB.prepare('INSERT INTO usuarios (casa_id, nome, email, telefone, papel, autonomo, recebe_tipo, recebe_dia, paga_por, criado_em) VALUES (?,?,?,?,?,?,?,?,?,?)')
       .bind(eu.casa_id, nome, email, telefone, corpo.papel === 'admin' ? 'admin' : 'morador', corpo.autonomo ? 1 : 0, tipo, dia, await pagaPor(env, eu.casa_id, corpo.paga_por, 0), agora()).run().catch(repetido);
     await registrar(env, eu, `cadastrou ${nome}`);
+    await redividirAutomaticas(env, eu.casa_id);
     return { id: r.meta.last_row_id, link: `${url.origin}/#senha-${await criarLinkSenha(env, r.meta.last_row_id, 168)}` };
   }],
 
@@ -63,6 +66,7 @@ export default [
         env.DB.prepare("UPDATE cotas SET pagador_id = usuario_id WHERE pagador_id = ? AND usuario_id <> ? AND status = 'pendente'").bind(id, id),
       ]);
     }
+    if (!!ativo !== !!u.ativo) await redividirAutomaticas(env, eu.casa_id); // entrou ou saiu da casa
     await registrar(env, eu, `alterou o cadastro de ${nome}`);
   }],
 
@@ -71,6 +75,7 @@ export default [
     const u = await achar(env, eu.casa_id, id);
     if (!u.pendente) throw new Erro('Este cadastro não está aguardando aprovação.');
     await env.DB.prepare('UPDATE usuarios SET pendente = 0, ativo = 1 WHERE id = ?').bind(id).run();
+    await redividirAutomaticas(env, eu.casa_id);
     await registrar(env, eu, `aprovou o cadastro de ${u.nome}`);
     return { telefone: u.telefone };
   }],
@@ -79,6 +84,20 @@ export default [
     if (!u.pendente) throw new Erro('Este cadastro não está aguardando aprovação.');
     await env.DB.prepare('DELETE FROM usuarios WHERE id = ? AND pendente = 1').bind(id).run();
     await registrar(env, eu, `recusou o pedido de acesso de ${u.nome}`);
+  }],
+  // Link de convite: vale 7 dias e uma vez só. Quem se cadastra por ele entra direto, sem aprovação.
+  ['POST', '/convites', 'admin', async ({ env, eu, url }) => {
+    const abertos = await env.DB.prepare('SELECT COUNT(*) AS n FROM convites WHERE casa_id = ? AND usado_em IS NULL AND expira > ?').bind(eu.casa_id, Date.now()).first();
+    if (abertos.n >= 20) throw new Erro('Há muitos convites sem uso. Cancele os antigos antes de criar outro.');
+    const token = novoToken();
+    await env.DB.prepare('INSERT INTO convites (token, casa_id, criado_por, expira) VALUES (?,?,?,?)').bind(await resumo(token), eu.casa_id, eu.id, Date.now() + 7 * 864e5).run();
+    await registrar(env, eu, 'criou um link de convite');
+    return { link: `${url.origin}/#convite-${token}` };
+  }],
+  ['DELETE', '/convites', 'admin', async ({ env, eu }) => {
+    const r = await env.DB.prepare('DELETE FROM convites WHERE casa_id = ? AND usado_em IS NULL').bind(eu.casa_id).run();
+    await registrar(env, eu, 'cancelou os links de convite que não foram usados');
+    return { cancelados: r.meta.changes };
   }],
   // Troca o código da casa: o antigo para de funcionar na hora.
   ['POST', '/casa/codigo', 'admin', async ({ env, eu }) => {

@@ -8,11 +8,38 @@ import { registrar, anexoMeu } from './geral.js';
 
 export const ativos = async (env, casaId) => (await env.DB.prepare('SELECT id, nome, papel, paga_por FROM usuarios WHERE casa_id = ? AND ativo = 1 ORDER BY id').bind(casaId).all()).results;
 
-// Divide em partes iguais. Os centavos que sobram vão um para cada pessoa, e a ordem
-// muda de conta para conta para ninguém pagar o centavo a mais sempre.
-export function dividir(valor, ids, giro = 0) {
+// Divide em partes iguais, sempre com 2 casas (centavos inteiros), que é o que o Pix aceita.
+// Todos pagam o mesmo valor. Os centavos que sobram ficam em UMA parte só: começa na última
+// e, na hora de pagar, passa para quem ainda não pagou (veja "passarSobra"). Assim sobra para o último a pagar.
+export function dividir(valor, ids) {
   const base = Math.floor(valor / ids.length), sobra = valor % ids.length;
-  return ids.map((id, i) => ({ id, valor: base + ((i + giro) % ids.length < sobra ? 1 : 0) }));
+  return ids.map((id, i) => ({ id, valor: base + (i === ids.length - 1 ? sobra : 0) }));
+}
+
+// Quem vai pagar agora está com os centavos de sobra e ainda há outra pessoa sem pagar? A sobra passa para ela.
+async function passarSobra(env, contaId, pagadorId) {
+  const { results } = await env.DB.prepare('SELECT id, pagador_id, valor, status FROM cotas WHERE conta_id = ? ORDER BY id').bind(contaId).all();
+  if (results.length < 2) return;
+  const base = Math.min(...results.map((q) => q.valor)), maiores = results.filter((q) => q.valor > base);
+  if (maiores.length !== 1) return; // não é divisão em partes iguais
+  const dona = maiores[0], sobra = dona.valor - base;
+  if (sobra >= results.length || dona.status !== 'pendente' || dona.pagador_id !== pagadorId) return;
+  const outras = results.filter((q) => q.status === 'pendente' && q.pagador_id !== pagadorId);
+  if (!outras.length) return; // é o último a pagar: a sobra fica com ele
+  const alvo = outras[outras.length - 1];
+  await env.DB.batch([
+    env.DB.prepare('UPDATE cotas SET valor = ? WHERE id = ?').bind(base, dona.id),
+    env.DB.prepare('UPDATE cotas SET valor = ? WHERE id = ?').bind(alvo.valor + sobra, alvo.id),
+  ]);
+}
+
+// Contas com divisão automática (pessoas = 'todos') acompanham quem mora na casa: quando alguém entra ou sai,
+// são divididas de novo. Só as que ainda não venceram e em que ninguém pagou, para não mexer em valor já pago.
+export async function redividirAutomaticas(env, casaId) {
+  const { results } = await env.DB.prepare(`SELECT id, valor FROM contas c WHERE casa_id = ? AND pessoas = 'todos' AND excluida = 0 AND valor IS NOT NULL AND vencimento >= ?
+    AND NOT EXISTS (SELECT 1 FROM cotas q WHERE q.conta_id = c.id AND q.status <> 'pendente')`).bind(casaId, hoje()).all();
+  for (const c of results) await dividirConta(env, casaId, c.id, c.valor, 'todos');
+  return results.length;
 }
 
 export async function dividirConta(env, casaId, contaId, valor, pessoas, valores = null) {
@@ -27,7 +54,7 @@ export async function dividirConta(env, casaId, contaId, valor, pessoas, valores
     const ids = pessoas === 'todos' ? validos : validos.filter((i) => JSON.parse(pessoas).includes(i));
     if (!ids.length) throw new Erro('Escolha pelo menos um morador.');
     if (valor < ids.length) throw new Erro('O valor é pequeno demais para dividir.');
-    partes = dividir(valor, ids, contaId);
+    partes = dividir(valor, ids);
   }
   // Quem paga cada parte: mantém quem já tinha assumido; senão, o responsável fixo; senão, a própria pessoa.
   const ja = new Map((await env.DB.prepare('SELECT usuario_id, pagador_id FROM cotas WHERE conta_id = ?').bind(contaId).all()).results.map((q) => [q.usuario_id, q.pagador_id]));
@@ -208,6 +235,7 @@ export default [
   // ---------- pagamentos ----------
   // Um Pix só, com a minha parte e as que eu assumi nesta conta.
   ['GET', '/contas/:id/pix', 'logado', async ({ env, eu, id }) => {
+    await passarSobra(env, id, eu.id);
     const { conta, pendente } = await pagamento(env, eu.casa_id, id, eu.id);
     if (!pendente.cotas.length) throw new Erro('Você não tem nada em aberto nesta conta.');
     const base = { conta_id: id, valor: pendente.total, descricao: conta.descricao, vencimento: conta.vencimento, partes: pendente.cotas.map((q) => ({ nome: q.nome, valor: q.valor, minha: q.usuario_id === eu.id })) };
@@ -222,6 +250,8 @@ export default [
   ['POST', '/contas/:id/informar', 'logado', async ({ env, eu, id, corpo }) => {
     const adm = eu.papel === 'admin', pagadorId = Number(corpo.pagador_id) || eu.id;
     if (pagadorId !== eu.id && !adm) throw new Erro('Este pagamento é de outra pessoa.', 403);
+    await acharConta(env, eu.casa_id, id);
+    await passarSobra(env, id, pagadorId);
     const { conta, pendente } = await pagamento(env, eu.casa_id, id, pagadorId);
     if (!pendente.cotas.length) throw new Erro('Este pagamento já foi informado.');
     const dia = data(corpo.data, 'data do pagamento');

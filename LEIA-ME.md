@@ -1,4 +1,4 @@
-# Casa em Dia (versão 0.3)
+# Casa em Dia (versão 0.4)
 
 Feito por N. J. Softwares. Contato: contato@njsoftwares.com.br
 
@@ -22,11 +22,11 @@ Para publicar uma versão nova depois, é só rodar o mesmo arquivo. Os dados n�
 
 Se der erro falando em "account", é porque o seu login tem mais de uma conta: rode `npx wrangler whoami`, copie o Account ID e acrescente a linha `"account_id": "..."` no começo do `wrangler.jsonc`.
 
-## Publicar o beta (opcional)
-A conta tem limite de bancos D1 no plano grátis; o beta gasta mais um. Para usar:
-1. `npx wrangler d1 create casa-em-dia-beta` e cole o `database_id` no `wrangler.jsonc`, no lugar de `COLE_AQUI_O_ID_DO_BANCO_BETA`.
-2. Dê dois cliques em `PUBLICAR-BETA.bat`.
-3. `npx wrangler secret put CODIGO_INSTALACAO --env beta` (invente um código com 12 caracteres ou mais).
+## Publicar o beta
+Endereço: https://casaemdia-beta.njsoftwares.com.br (banco `casa-em-dia-beta`, separado do de produção).
+
+Dê dois cliques em `PUBLICAR-BETA.bat`. Funciona igual ao de produção; o código de instalação do beta fica em `.codigo-instalacao-beta.txt`.
+O caminho de toda mudança: testar no beta e, estando bom, rodar o `PUBLICAR-PRODUCAO.bat`. No GitHub, a branch `beta` acompanha o beta e a `main` acompanha a produção.
 
 **Não coloque o login da conta Cloudflare (Access) no app**: os moradores não conseguiriam entrar e as notificações falhariam.
 
@@ -50,7 +50,7 @@ Essa regra barra a enxurrada antes de ela chegar ao app. Ela vale só para este 
 
 ## Primeira configuração
 1. **Mais > Chaves Pix**: cadastre a chave que recebe. Faça um Pix de teste de valor baixo e confira o nome.
-2. **Mais > Moradores**: envie o convite com o código da casa. Cada um pede acesso, cria a própria senha e você aprova. Quem não usa celular pode ser cadastrado por você em "Cadastrar".
+2. **Mais > Moradores**: crie um link de convite para cada pessoa (entra direto) ou passe o código da casa (cada um pede acesso e você aprova). Quem não usa celular pode ser cadastrado por você em "Cadastrar".
 3. **Deixe dois administradores.** Se só houver um e ele esquecer a senha, só o e-mail automático (abaixo) resolve.
 4. **Contas > Nova conta**: escolha "Todo mês, e o valor muda" para luz e água.
 5. Em cada celular: **Mais > Lembretes e som > Ligar notificações**. No iPhone, instale antes pelo Safari (Compartilhar > Adicionar à Tela de Início).
@@ -69,6 +69,12 @@ Sem isso, "Esqueci minha senha" avisa o administrador, que manda o link pelo Wha
 - **Feriados:** só os nacionais, Carnaval e Corpus Christi.
 - **Senhas:** a proteção foi ajustada ao plano grátis da Cloudflare. Ao vender, use o plano pago e aumente `VOLTAS` em `src/seguranca.js`.
 - **Bancos D1:** este projeto usa um banco por ambiente. O plano grátis tem limite por conta, veja quantos você já usa.
+
+## O que entrou na versão 0.4
+- **Campos de valor:** é só digitar os números; a vírgula e os pontos entram sozinhos.
+- **Divisão automática:** a conta é dividida entre todos da casa. Se alguém entrar ou sair, as contas automáticas que ainda não venceram e que ninguém pagou são divididas de novo.
+- **Centavos que sobram:** todos pagam o mesmo valor e a sobra fica com o último que pagar. O Pix sempre sai com 2 casas.
+- **Link de convite:** em Mais > Moradores. Vale uma vez e por 7 dias; quem se cadastra por ele entra sem aprovação. Pelo código da casa, a aprovação continua.
 
 ## O que entrou na versão 0.3
 - Pedido de acesso com código da casa e aprovação do administrador.

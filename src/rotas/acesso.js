@@ -4,6 +4,7 @@ import { criarHash, conferirSenha, abrirSessao, lerToken, resumo, biscoito, cria
 import { normalizarTelefone } from '../pix.js';
 import { avisarAdmins } from '../avisos.js';
 import { novoCodigo } from '../protecao.js';
+import { redividirAutomaticas } from './contas.js';
 
 const haCasa = (env) => env.DB.prepare('SELECT id FROM casas LIMIT 1').first();
 const ehLocal = (url) => /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(url.hostname);
@@ -18,6 +19,12 @@ export function contato(corpo) {
   return { email, telefone };
 }
 
+async function acharConvite(env, token) {
+  const t = /^[0-9a-f]{64}$/.test(String(token || '')) ? await resumo(token) : '';
+  const c = t && (await env.DB.prepare('SELECT v.token, v.casa_id, c.nome AS casa_nome, u.nome AS de FROM convites v JOIN casas c ON c.id = v.casa_id JOIN usuarios u ON u.id = v.criado_por WHERE v.token = ? AND v.usado_em IS NULL AND v.expira > ?').bind(t, Date.now()).first());
+  if (!c) throw new Erro('Este convite não vale mais: já foi usado, foi cancelado ou venceu. Peça outro ao administrador.');
+  return c;
+}
 const buscarLogin = (env, login) => {
   const l = String(login || '').trim().toLowerCase();
   return env.DB.prepare('SELECT * FROM usuarios WHERE (ativo = 1 OR pendente = 1) AND (email = ? OR telefone = ?)').bind(l, normalizarTelefone(l) || '-').first();
@@ -85,6 +92,31 @@ export default [
     if (env.demo) { env.demo.token = ''; return { ok: true }; }
     return json({ ok: true }, 200, { 'Set-Cookie': biscoito(req, '', 0) });
   }],
+
+  // Convite do administrador: a tela confere se o link ainda vale antes de mostrar o formulário.
+  ['POST', '/convite/ver', 'livre', async ({ env, corpo }) => {
+    const c = await acharConvite(env, corpo.token);
+    return { casa: c.casa_nome, de: c.de };
+  }, 'acesso'],
+  // Cadastro pelo convite: entra direto, sem aprovação. O link deixa de valer.
+  ['POST', '/convite/usar', 'livre', async ({ env, req, corpo }) => {
+    const c = await acharConvite(env, corpo.token);
+    const nome = texto(corpo.nome, 'seu nome', 60), { email, telefone } = contato(corpo), senha = await criarHash(corpo.senha);
+    const marca = await env.DB.prepare('UPDATE convites SET usado_em = ? WHERE token = ? AND usado_em IS NULL').bind(agora(), c.token).run();
+    if (!marca.meta.changes) throw new Erro('Este convite já foi usado. Peça outro ao administrador.');
+    let id;
+    try {
+      id = (await env.DB.prepare('INSERT INTO usuarios (casa_id, nome, email, telefone, senha, criado_em) VALUES (?,?,?,?,?,?)').bind(c.casa_id, nome, email, telefone, senha, agora()).run()).meta.last_row_id;
+    } catch (e) {
+      await env.DB.prepare('UPDATE convites SET usado_em = NULL WHERE token = ?').bind(c.token).run(); // o convite continua valendo
+      if (/UNIQUE/.test(String(e && e.message))) throw new Erro('Já existe um cadastro com esse e-mail ou WhatsApp. Se for seu, use "Esqueci minha senha".');
+      throw e;
+    }
+    await env.DB.prepare('UPDATE convites SET usado_por = ? WHERE token = ?').bind(id, c.token).run();
+    await redividirAutomaticas(env, c.casa_id);
+    await avisarAdmins(env, c.casa_id, { titulo: `${nome} entrou na casa pelo convite`, texto: 'O cadastro já está liberado. As contas automáticas em aberto foram divididas de novo.', link: 'moradores' });
+    return json({ ok: true }, 200, await abrirSessao(req, env, id));
+  }, 'acesso'],
 
   // Responde sempre a mesma coisa, para ninguém descobrir quem tem cadastro.
   ['POST', '/esqueci', 'livre', async ({ env, ctx, url, corpo }) => {

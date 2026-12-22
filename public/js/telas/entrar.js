@@ -28,6 +28,18 @@ envios.pedir = async (d, f) => {
   f.innerHTML = html`<p class="bom">Pedido enviado!</p><p>Os administradores da casa foram avisados. Quando um deles aprovar, entre com o WhatsApp ou e-mail e a senha que você acabou de criar.</p><a href="#entrar">Voltar para a entrada</a>`;
 };
 
+// Convite do administrador: cadastro direto, sem esperar aprovação.
+export async function convite(token) {
+  let c;
+  try { c = await api('POST', '/convite/ver', { token }); } catch (e) { return casca('Convite', e.message, html`<p><a class="botao" href="#entrar">Ir para a entrada</a></p>`); }
+  return casca('Você foi convidado', `${c.de} convidou você para a casa "${c.casa}". Preencha e você já entra.`, html`<form data-f="convite"><input type="hidden" name="token" value="${token}">
+  <label>Seu nome<input name="nome" required maxlength="60" autocomplete="name"></label>
+  <label>WhatsApp com DDD<input name="telefone" type="tel" inputmode="tel" autocomplete="tel"></label><label>E-mail<input name="email" type="email" autocomplete="email"><small>Preencha o WhatsApp, o e-mail ou os dois. É com um deles que você vai entrar.</small></label>
+  ${senha('senha', 'Crie uma senha (8 letras ou números, no mínimo)', 'new-password')}${senha('repete', 'Digite a senha de novo', 'new-password')}
+  <p class="erro" role="alert"></p><button type="submit">Criar meu acesso</button></form>`);
+}
+envios.convite = async (d) => { if (d.senha !== d.repete) throw new Error('As duas senhas estão diferentes.'); await api('POST', '/convite/usar', d); entrou(); };
+
 export const esqueci = () => casca('Esqueceu a senha?', 'Digite seu e-mail ou WhatsApp. O administrador da casa é avisado e envia um link para você criar outra.', html`<form data-f="esqueci"><label>E-mail ou WhatsApp<input name="login" required></label><p class="erro" role="alert"></p><button type="submit">Pedir nova senha</button><a href="#entrar">Voltar</a></form>`);
 envios.esqueci = async (d, f) => { await api('POST', '/esqueci', d); f.innerHTML = html`<p class="bom">Pedido enviado. Se o cadastro existir, você vai receber o link por e-mail ou pelo WhatsApp do administrador.</p><a href="#entrar">Voltar para a entrada</a>`; };
 

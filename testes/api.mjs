@@ -94,6 +94,28 @@ try {
     && (await adm('POST', `/moradores/${(await adm('GET', '/moradores')).moradores.find((u) => u.pendente).id}/recusar`)).s === 200 && (await fora('POST', '/entrar', { login: 'x@y.com', senha: 'qualquer123' })).s === 401);
   const cod2 = (await adm('POST', '/casa/codigo')).codigo;
   certo('trocar o código invalida o antigo', cod2 !== cod && (await fora('POST', '/pedir-acesso', { nome: 'Z', email: 'z@y.com', senha: 'qualquer123', codigo: cod })).s === 400);
+  // divisão automática acompanha quem entra na casa; a escolhida não muda
+  const cAuto = await adm('POST', '/contas', { descricao: 'Auto', categoria: 'Outros', valor: 10000, vencimento: hoje() });
+  const cFixa = await adm('POST', '/contas', { descricao: 'Escolhida', categoria: 'Outros', valor: 9000, vencimento: hoje(), pessoas: [idAna, idBia] });
+  certo('com 4 moradores: 25,00 cada', (await adm('GET', '/contas/' + cAuto.id)).conta.cotas.map((q) => q.valor).join() === '2500,2500,2500,2500');
+  // link de convite: entra sem aprovação e vale uma vez
+  const conv = (await adm('POST', '/convites')).link.split('convite-')[1], dudu = pessoa();
+  certo('morador não cria convite', (await ana('POST', '/convites')).s === 403);
+  certo('convite mostra a casa', (await dudu('POST', '/convite/ver', { token: conv })).casa === 'Casa' && (await dudu('POST', '/convite/ver', { token: 'a'.repeat(64) })).s === 400);
+  certo('convite com senha curta não gasta o link', (await dudu('POST', '/convite/usar', { token: conv, nome: 'Dudu', email: 'dudu@x.com', senha: '123' })).s === 400 && (await adm('GET', '/moradores')).convitesAbertos === 1);
+  certo('cadastro pelo convite entra direto', (await dudu('POST', '/convite/usar', { token: conv, nome: 'Dudu', email: 'dudu@x.com', senha: 'senhadodudu1' })).s === 200 && (await dudu('GET', '/eu')).nome === 'Dudu');
+  certo('convite vale uma vez só', (await fora('POST', '/convite/usar', { token: conv, nome: 'Outro', email: 'o@x.com', senha: 'senhadooutro1' })).s === 400);
+  certo('admin é avisado da entrada', (await adm('GET', '/avisos')).avisos.some((a) => a.titulo === 'Dudu entrou na casa pelo convite'));
+  certo('conta automática foi dividida de novo: 5 x 20,00', (await adm('GET', '/contas/' + cAuto.id)).conta.cotas.map((q) => q.valor).join() === '2000,2000,2000,2000,2000');
+  certo('conta com pessoas escolhidas não mudou', (await adm('GET', '/contas/' + cFixa.id)).conta.cotas.length === 2);
+  const conv2 = (await adm('POST', '/convites')).link.split('convite-')[1];
+  certo('cancelar convites', (await adm('DELETE', '/convites')).cancelados === 1 && (await fora('POST', '/convite/ver', { token: conv2 })).s === 400);
+  // com alguém já tendo pago, a automática não é mais mexida
+  await dudu('POST', `/contas/${cAuto.id}/informar`, { data: hoje() });
+  const idDudu = (await dudu('GET', '/eu')).id;
+  await adm('PUT', '/moradores/' + idDudu, { nome: 'Dudu', email: 'dudu@x.com', papel: 'morador', recebe_dia: 5, ativo: 0 });
+  certo('conta com pagamento não é redividida', (await adm('GET', '/contas/' + cAuto.id)).conta.cotas.length === 5);
+  await adm('POST', `/contas/${cAuto.id}/devolver`, { pagador_id: idDudu }); await adm('DELETE', '/contas/' + cAuto.id); await adm('DELETE', '/contas/' + cFixa.id);
   // o Caio sai, para o resto do teste seguir com 3 moradores
   await adm('PUT', '/moradores/' + idCaio, { nome: 'Caio Novo', telefone: '22988880001', papel: 'morador', recebe_dia: 5, ativo: 0 });
   const chave = { apelido: 'Principal', tipo: 'cpf', chave: '52998224725', titular: 'Admin da Casa', cidade: 'São Pedro da Aldeia' };
@@ -104,29 +126,33 @@ try {
   const h = hoje(), m = h.slice(0, 7), per = `ini=${m}-01&fim=${dataNoMes(m, 31)}`;
   const c1 = await adm('POST', '/contas', { descricao: 'Luz', categoria: 'Luz', valor: 10000, vencimento: h, pix_id: k.id, repetir: 'muda' });
   let d = (await ana('GET', '/contas/' + c1.id)).conta;
-  certo('divide 100,00 por 3', d.cotas.reduce((s, q) => s + q.valor, 0) === 10000 && d.cotas.length === 3);
+  const eu0 = await adm('GET', '/eu');
+  certo('divide 100,00 por 3: todos iguais e a sobra em uma parte só', d.cotas.reduce((s, q) => s + q.valor, 0) === 10000 && d.cotas.map((q) => q.valor).sort().join() === '3333,3333,3334');
   const qa = d.cotas.find((q) => q.usuario_id === idAna), qb = d.cotas.find((q) => q.usuario_id === idBia);
   const pix = await ana('GET', `/contas/${c1.id}/pix`);
-  certo('pix da própria parte', pix.valor === qa.valor && pix.pix.includes((qa.valor / 100).toFixed(2)) && crc16(pix.pix.slice(0, -4)) === pix.pix.slice(-4));
+  certo('pix da própria parte', pix.valor === 3333 && pix.pix.includes((qa.valor / 100).toFixed(2)) && crc16(pix.pix.slice(0, -4)) === pix.pix.slice(-4));
   // assumir a parte de outra pessoa
   certo('Ana assume a parte da Bia', (await ana('POST', `/cotas/${qb.id}/assumir`)).s === 200);
   const pix2 = await ana('GET', `/contas/${c1.id}/pix`);
-  certo('o Pix soma as duas partes', pix2.valor === qa.valor + qb.valor && pix2.partes.length === 2 && pix2.pix.includes((pix2.valor / 100).toFixed(2)));
+  // 100,00 por 3 = 33,33 cada, e sobra 1 centavo. Como o administrador ainda não pagou, a sobra fica com ele.
+  certo('o Pix soma as duas partes, sem a sobra', pix2.valor === 6666 && pix2.partes.length === 2 && pix2.pix.includes('66.66'));
+  certo('a sobra passou para quem ainda não pagou', (await adm('GET', '/contas/' + c1.id)).conta.cotas.find((q) => q.usuario_id === eu0.id).valor === 3334);
   certo('Bia fica sem nada a pagar', (await bia('GET', `/contas/${c1.id}/pix`)).s === 400 && (await bia('GET', '/painel')).abertas.length === 0);
   certo('Bia vê quem paga por ela', (await bia('GET', '/painel')).assumidas[0].pagador === 'Ana');
   certo('Bia foi avisada', (await bia('GET', '/avisos')).avisos.some((a) => a.titulo === 'Ana vai pagar a sua parte'));
   certo('painel da Ana junta as partes', (await ana('GET', '/painel')).abertas[0].valor === pix2.valor && (await ana('GET', '/painel')).abertas[0].de_quem === 'Bia');
-  certo('Bia devolve para si', (await bia('POST', `/cotas/${qb.id}/assumir`, { desfazer: 1 })).s === 200 && (await ana('GET', `/contas/${c1.id}/pix`)).valor === qa.valor);
-  certo('responsável fixo', (await adm('PUT', '/moradores/' + idBia, { nome: 'Bia', telefone: '22999990002', papel: 'morador', recebe_dia: 5, ativo: 1, paga_por: idAna })).s === 200 && (await ana('GET', `/contas/${c1.id}/pix`)).valor === qa.valor + qb.valor);
+  certo('Bia devolve para si', (await bia('POST', `/cotas/${qb.id}/assumir`, { desfazer: 1 })).s === 200 && (await ana('GET', `/contas/${c1.id}/pix`)).valor === 3333);
+  certo('responsável fixo', (await adm('PUT', '/moradores/' + idBia, { nome: 'Bia', telefone: '22999990002', papel: 'morador', recebe_dia: 5, ativo: 1, paga_por: idAna })).s === 200 && (await ana('GET', `/contas/${c1.id}/pix`)).valor === 6666);
   const c0 = await adm('POST', '/contas', { descricao: 'Gás', categoria: 'Gás', valor: 9000, vencimento: h });
   certo('conta nova já nasce com o responsável', (await adm('GET', '/contas/' + c0.id)).conta.cotas.find((q) => q.usuario_id === idBia).pagador_id === idAna);
-  certo('tira o responsável fixo', (await adm('PUT', '/moradores/' + idBia, { nome: 'Bia', telefone: '22999990002', papel: 'morador', recebe_dia: 5, ativo: 1 })).s === 200 && (await ana('GET', `/contas/${c1.id}/pix`)).valor === qa.valor);
+  certo('tira o responsável fixo', (await adm('PUT', '/moradores/' + idBia, { nome: 'Bia', telefone: '22999990002', papel: 'morador', recebe_dia: 5, ativo: 1 })).s === 200 && (await ana('GET', `/contas/${c1.id}/pix`)).valor === 3333);
   certo('exclui conta sem pagamento', (await adm('DELETE', '/contas/' + c0.id)).s === 200);
   // pagamento com comprovante
   certo('data futura é recusada', (await ana('POST', `/contas/${c1.id}/informar`, { data: somarDias(h, 1) })).s === 400);
   const jpg = '/9j/' + 'A'.repeat(400);
   const an = await ana('POST', '/anexos', { nome: 'pix.jpg', dados: jpg });
   certo('arquivo HTML é recusado', (await ana('POST', '/anexos', { nome: 'x.html', dados: btoa('<script>1</script>') })).s === 400);
+  const naoLidasAntes = (await adm('GET', '/avisos')).chat; // já há uma mensagem de um pagamento do teste de convite
   certo('informa pagamento', (await ana('POST', `/contas/${c1.id}/informar`, { data: h, anexo_id: an.id, comentario: 'Paguei 🙂' })).status === 'informado');
   certo('não informa duas vezes', (await ana('POST', `/contas/${c1.id}/informar`, { data: h })).s === 400);
   certo('não informa pelo outro', (await ana('POST', `/contas/${c1.id}/informar`, { data: h, pagador_id: idBia })).s === 403);
@@ -134,12 +160,13 @@ try {
   certo('todos abrem o comprovante', (await adm('GET', '/anexos/' + an.id)).s === 200 && (await bia('GET', '/anexos/' + an.id)).s === 200);
   certo('todos foram avisados', (await adm('GET', '/avisos')).avisos.some((a) => a.titulo.startsWith('Ana pagou')) && (await bia('GET', '/avisos')).avisos.some((a) => a.titulo.startsWith('Ana pagou')));
   certo('todos veem quem pagou', (await bia('GET', `/contas?${per}`)).contas[0].cotas.find((q) => q.usuario_id === idAna).status === 'informado');
-  certo('admin tem 1 mensagem não lida', (await adm('GET', '/avisos')).chat === 1);
+  certo('admin tem mais 1 mensagem não lida', (await adm('GET', '/avisos')).chat === naoLidasAntes + 1);
   const ch = await bia('GET', '/chat');
-  certo('o pagamento apareceu no chat', ch.mensagens.length === 1 && ch.mensagens[0].cita.status === 'informado' && ch.mensagens[0].cita.valor === qa.valor && ch.mensagens[0].texto === 'Paguei 🙂');
+  const msgPg = ch.mensagens[ch.mensagens.length - 1];
+  certo('o pagamento apareceu no chat', msgPg.cita.status === 'informado' && msgPg.cita.valor === 3333 && msgPg.texto === 'Paguei 🙂');
   certo('painel do admin pede conferência', (await adm('GET', '/painel')).conferir.length === 1);
   certo('confirma', (await adm('POST', `/contas/${c1.id}/confirmar`, { pagador_id: idAna })).s === 200);
-  certo('o cartão do chat acompanha', (await bia('GET', '/chat')).mensagens[0].cita.status === 'pago');
+  certo('o cartão do chat acompanha', (await bia('GET', '/chat')).mensagens.find((x) => x.id === msgPg.id).cita.status === 'pago');
   certo('valor travado após pagamento', (await adm('PUT', '/contas/' + c1.id, { descricao: 'Luz', categoria: 'Luz', valor: 12000, vencimento: h, pix_id: k.id })).s === 400);
   certo('não exclui conta paga', (await adm('DELETE', '/contas/' + c1.id)).s === 400);
   certo('não assume parte já paga', (await bia('POST', `/cotas/${qa.id}/assumir`)).s === 400);
@@ -159,9 +186,9 @@ try {
   // chat
   certo('chat: mensagem vazia', (await ana('POST', '/chat', { texto: '   ' })).s === 400);
   const m1 = await ana('POST', '/chat', { texto: 'Oi, gente' });
-  const novas = await bia('GET', '/chat?depois=' + ch.mensagens[0].id);
+  const novas = await bia('GET', '/chat?depois=' + msgPg.id);
   certo('chat: traz só as novas', novas.mensagens.length === 2 && novas.mensagens[1].texto === 'Oi, gente' && novas.mensagens[1].nome === 'Ana');
-  certo('chat: zera o contador ao abrir', (await bia('GET', '/avisos')).chat === 0 && (await adm('GET', '/avisos')).chat === 2);
+  certo('chat: zera o contador ao abrir', (await bia('GET', '/avisos')).chat === 0 && (await adm('GET', '/avisos')).chat === naoLidasAntes + 2);
   certo('chat: cita um pagamento', (await bia('POST', '/chat', { texto: 'Esse aqui', cita_conta_id: c1.id, cita_pagador_id: idAna })).s === 200);
   certo('chat: pagamento que não existe', (await ana('POST', '/chat', { texto: 'x', cita_conta_id: 999, cita_pagador_id: idAna })).s === 400);
   certo('chat: outro morador não apaga', (await bia('DELETE', '/chat/' + m1.id)).s === 403);

@@ -21,9 +21,12 @@
   "env": {
     "beta": {
       "name": "casa-em-dia-beta",
+      "workers_dev": false,
+      "preview_urls": false,
+      "routes": [{ "pattern": "casaemdia-beta.njsoftwares.com.br", "custom_domain": true }],
       "vars": { "CONTATO": "mailto:contato@njsoftwares.com.br" },
       "d1_databases": [
-        { "binding": "DB", "database_name": "casa-em-dia-beta", "database_id": "COLE_AQUI_O_ID_DO_BANCO_BETA", "migrations_dir": "migrations" }
+        { "binding": "DB", "database_name": "casa-em-dia-beta", "database_id": "78bee42a-1c2c-4d9a-a230-46b145f9f34f", "migrations_dir": "migrations" }
       ],
       "ratelimits": [
         { "name": "LIMITE_GERAL", "namespace_id": "7111", "simple": { "limit": 600, "period": 60 } },

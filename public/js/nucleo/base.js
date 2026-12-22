@@ -2,7 +2,7 @@
 // formatar valores e datas, janela por cima, botões e formulários.
 export const estado = { eu: null, naoLidos: 0, chat: 0 };
 // Quem fez e como falar com quem fez. Aparece na entrada e em Mais > Sobre.
-export const SOBRE = { versao: '0.3.0', empresa: 'N. J. Softwares', site: 'https://njsoftwares.com.br', contato: 'contato@njsoftwares.com.br' };
+export const SOBRE = { versao: '0.4.0', empresa: 'N. J. Softwares', site: 'https://njsoftwares.com.br', contato: 'contato@njsoftwares.com.br' };
 
 // html`...` monta a tela e já protege contra código digitado por alguém em um campo.
 class Pronto { constructor(t) { this.t = t; } toString() { return this.t; } }
@@ -28,7 +28,16 @@ export const recarregar = () => window.dispatchEvent(new Event('hashchange'));
 
 // ---- valores e datas ----
 export const reais = (c) => 'R$\u00a0' + ((c || 0) / 100).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-export const paraCampo = (c) => (c == null ? '' : (c / 100).toFixed(2).replace('.', ','));
+const milhar = (t) => t.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+export const paraCampo = (c) => (c == null ? '' : milhar(String(Math.floor(c / 100))) + ',' + ('0' + (c % 100)).slice(-2));
+// Campos de dinheiro (data-moeda): a pessoa digita só os números e a vírgula e os pontos entram sozinhos.
+// 1 vira 0,01; 10 vira 0,10; 100 vira 1,00; 100000 vira 1.000,00.
+document.addEventListener('input', (e) => {
+  const c = e.target;
+  if (!c.dataset || c.dataset.moeda === undefined) return;
+  const d = c.value.replace(/\D/g, '').replace(/^0+/, '').slice(0, 10);
+  c.value = d ? paraCampo(Number(d)) : '';
+});
 // Aceita 87,50 / 87.50 / 1.234,56 / 1234
 export function lerValor(t) {
   t = String(t || '').replace(/[R$\s\u00a0]/g, '');

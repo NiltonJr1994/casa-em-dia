@@ -1,5 +1,5 @@
 // Funciona "por trás" do app: guarda as telas para abrir rápido e recebe as notificações.
-const VERSAO = 'casa-3';
+const VERSAO = 'casa-4';
 const TELAS = ['/', '/css/base.css', '/css/layout.css', '/css/componentes.css', '/fontes/figtree.woff2', '/js/app.js', '/js/libs/qrcode.js',
   ...['base', 'periodo', 'emoji', 'alarme', 'pagamento'].map((n) => '/js/nucleo/' + n + '.js'),
   ...['entrar', 'inicio', 'contas', 'conta-form', 'gastos', 'relatorio', 'chat', 'mais', 'admin'].map((n) => '/js/telas/' + n + '.js'),
