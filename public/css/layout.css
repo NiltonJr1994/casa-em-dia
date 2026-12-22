@@ -1,0 +1,60 @@
+/* Estrutura das telas: barra de cima, menu, página, janela por cima e recados. */
+.casca{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);min-height:100vh}
+.cima{position:sticky;top:0;z-index:6;height:60px;background:var(--marca);color:#fff;display:flex;align-items:center;gap:.3rem;padding:0 .6rem 0 1rem;padding-top:env(safe-area-inset-top,0px);box-sizing:content-box}
+.cima>*{box-sizing:border-box}
+.marca-app{color:#fff;text-decoration:none;font-weight:750;display:flex;align-items:center;gap:.6rem;min-height:48px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;flex:1}
+.marca-app img{border-radius:8px;flex:none}
+.cima .so{color:#fff}
+.sino{color:#fff;position:relative;width:48px;height:48px;display:grid;place-items:center;flex:none}
+.sino i,.menu i{background:var(--sol);color:var(--sol-t);font:700 .78rem/1.3rem Figtree,system-ui;min-width:1.3rem;padding:0 .3rem;text-align:center;border-radius:1rem;font-style:normal}
+.sino i{position:absolute;top:4px;right:2px}
+main{padding:1.1rem 1rem calc(6rem + env(safe-area-inset-bottom,0px))}
+.pagina{max-width:1060px;margin:0 auto}
+
+/* menu: embaixo no celular, na lateral no computador */
+.menu{position:fixed;z-index:5;bottom:0;left:0;right:0;background:var(--sup);border-top:1px solid var(--linha);display:grid;grid-template-columns:repeat(5,minmax(0,1fr));padding-bottom:env(safe-area-inset-bottom,0px)}
+.menu a{position:relative;display:grid;justify-items:center;align-content:center;gap:1px;min-height:62px;font-size:.78rem;font-weight:550;color:var(--suave);text-decoration:none;overflow:hidden}
+.menu a.aqui{color:var(--tinta);font-weight:750}
+.menu a.aqui::before{content:"";position:absolute;top:0;left:22%;right:22%;height:4px;border-radius:0 0 4px 4px;background:var(--coral)}
+.menu i{position:absolute;top:6px;left:54%}
+.so-pc{display:none!important}
+@media(min-width:900px){
+  .so-pc{display:inline-flex!important}.menu .so-pc{display:grid!important}
+  .casca{grid-template-columns:232px minmax(0,1fr);grid-template-rows:64px minmax(0,1fr)}
+  .menu-fino .casca{grid-template-columns:76px minmax(0,1fr)}
+  .cima{grid-column:1/-1;height:64px;padding-left:.6rem}
+  .menu{position:sticky;top:64px;bottom:auto;height:calc(100vh - 64px);border:0;border-right:1px solid var(--linha);grid-template-columns:1fr;align-content:start;padding:1rem .7rem;gap:.25rem;overflow-y:auto}
+  .menu a{grid-template-columns:auto 1fr auto;gap:.8rem;justify-items:start;align-items:center;font-size:1rem;min-height:48px;padding:0 .85rem;border-radius:12px;white-space:nowrap}
+  .menu a:hover{background:var(--sup2)}
+  .menu a.aqui{background:var(--claro)}.menu a.aqui::before{display:none}
+  .menu i{position:static}
+  .menu-fino .menu a{grid-template-columns:1fr;justify-items:center;padding:0}
+  .menu-fino .menu span{display:none}
+  .menu-fino .menu i{position:absolute;top:4px;left:54%}
+  main{padding:1.8rem 2rem 3.5rem}
+}
+.topo{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:.6rem 1rem;margin-bottom:1rem}
+.topo p{margin:0;flex-basis:100%;color:var(--suave)}
+.voltar{display:inline-flex;align-items:center;min-height:44px;text-decoration:none;font-weight:600;margin-bottom:.2rem}
+.pilha{display:grid;gap:1.1rem}
+.duas{display:grid;gap:1.1rem}
+@media(min-width:780px){.duas{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}.duas.estica{align-items:stretch}}
+.col{display:grid;gap:1.1rem;align-content:start}
+
+/* entrada (sem menu) */
+.porta{max-width:440px;margin:0 auto;padding:2.2rem 1.1rem 3rem;text-align:center}
+.porta img{border-radius:20px;margin-bottom:.6rem}
+.porta form{text-align:left;margin-top:1.4rem;background:var(--sup);border:1px solid var(--linha);border-radius:var(--r);padding:1.3rem;box-shadow:var(--sombra)}
+.credito{margin-top:1.6rem;color:var(--suave);font-size:.9rem}
+.porta form a{justify-self:center;min-height:44px;display:inline-flex;align-items:center}
+
+/* janela por cima */
+.fundo{position:fixed;z-index:20;top:0;left:0;right:0;bottom:0;background:rgba(6,20,27,.62);display:flex;align-items:flex-end;justify-content:center}
+.caixa{background:var(--sup);width:100%;max-width:520px;max-height:92%;overflow-y:auto;border-radius:20px 20px 0 0;padding:.5rem 1.2rem calc(1.4rem + env(safe-area-inset-bottom,0px))}
+.caixa>header{display:flex;justify-content:space-between;align-items:center;gap:.5rem;position:sticky;top:-.5rem;background:var(--sup);padding:.3rem 0;z-index:1}
+.caixa h2{margin:0;font-size:1.3rem}
+@media(min-width:640px){.fundo{align-items:center}.caixa{border-radius:20px}}
+#recado{position:fixed;z-index:30;left:1rem;right:1rem;bottom:5.4rem;max-width:460px;margin:auto;background:#12303d;color:#fff;border-radius:12px;padding:0 1.1rem;font-weight:600;opacity:0;pointer-events:none;transition:opacity .2s}
+#recado.ver{opacity:1;padding-top:.85rem;padding-bottom:.85rem}#recado.ruim{background:#8d1c15}
+@media(min-width:900px){#recado{bottom:1.5rem}}
+@media print{.cima,.menu,.abas,.periodo,.nao-imprime,.link,.so,.busca{display:none!important}.casca{display:block}main{padding:0}.cartao{box-shadow:none;border:0;padding:0}}

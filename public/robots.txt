@@ -1,0 +1,3 @@
+# App particular: nao precisa aparecer em buscadores.
+User-agent: *
+Disallow: /

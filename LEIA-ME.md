@@ -1,0 +1,103 @@
+# Casa em Dia (versão 0.3)
+
+Feito por N. J. Softwares. Contato: contato@njsoftwares.com.br
+
+"Casa em Dia" é um nome provisório. Antes de vender, pesquise a marca no INPI.
+
+## Usar no seu computador
+1. Instale o Node.js LTS (nodejs.org), se ainda não tiver.
+2. Dê dois cliques em `INICIAR.bat`. Na primeira vez ele baixa o que falta, inclusive um Node.js atualizado que fica só nesta pasta (o do Windows não muda).
+3. Abra http://localhost:8787 e crie a casa. Quem cria vira administrador.
+
+No computador, só você acessa, e as notificações no celular não funcionam. Para os 6 moradores usarem, publique o beta.
+
+## Publicar em produção
+Endereço: https://casaemdia.njsoftwares.com.br (o banco `casa-em-dia` já está criado e configurado).
+
+1. Dê dois cliques em `PUBLICAR-PRODUCAO.bat`. Na primeira vez, o navegador abre para você entrar na Cloudflare e clicar em **Allow**.
+2. Ele atualiza o banco, publica o app e cria o **código de instalação**, guardado no arquivo `.codigo-instalacao.txt` desta pasta.
+3. Abra o endereço, digite o código e crie a casa. Quem cria vira administrador.
+
+Para publicar uma versão nova depois, é só rodar o mesmo arquivo. Os dados não se perdem.
+
+Se der erro falando em "account", é porque o seu login tem mais de uma conta: rode `npx wrangler whoami`, copie o Account ID e acrescente a linha `"account_id": "..."` no começo do `wrangler.jsonc`.
+
+## Publicar o beta (opcional)
+A conta tem limite de bancos D1 no plano grátis; o beta gasta mais um. Para usar:
+1. `npx wrangler d1 create casa-em-dia-beta` e cole o `database_id` no `wrangler.jsonc`, no lugar de `COLE_AQUI_O_ID_DO_BANCO_BETA`.
+2. Dê dois cliques em `PUBLICAR-BETA.bat`.
+3. `npx wrangler secret put CODIGO_INSTALACAO --env beta` (invente um código com 12 caracteres ou mais).
+
+**Não coloque o login da conta Cloudflare (Access) no app**: os moradores não conseguiriam entrar e as notificações falhariam.
+
+## Segurança
+O que o app já faz sozinho:
+- **Novos cadastros só com aprovação.** A pessoa precisa do código da casa (Mais > Moradores) e só entra depois que um administrador aprovar.
+- **Senhas:** guardadas embaralhadas; 5 erros seguidos bloqueiam aquele acesso por 15 minutos.
+- **Limite por IP:** 10 tentativas de entrar ou pedir acesso por minuto e 600 pedidos gerais por minuto. Passou disso, o app responde "espere um minuto".
+- **Pedidos de outros sites são recusados**, o tamanho de cada envio é limitado a 2 MB e a sessão fica em um cookie que nenhum script lê.
+- **Endereços `workers.dev` desligados** em produção: só o endereço próprio responde.
+- Os arquivos das telas não gastam a cota de pedidos da Cloudflare. Só a API gasta.
+
+Ataques de volume (DDoS) contra o domínio são barrados pela própria rede da Cloudflare, sem custo. No plano grátis não há cobrança por tráfego: se a cota diária de pedidos acabar, o app fica fora do ar até as 21h de Brasília, mas não gera conta.
+
+**Um reforço que vale fazer no painel da Cloudflare** (plano grátis permite uma regra):
+1. Abra o domínio `njsoftwares.com.br` > Security > Security rules > Create rule > Rate limiting rule.
+2. Expressão: `(http.host eq "casaemdia.njsoftwares.com.br" and starts_with(http.request.uri.path, "/api/"))`
+3. Mesmo IP, 100 pedidos em 10 segundos, ação Block por 10 segundos.
+
+Essa regra barra a enxurrada antes de ela chegar ao app. Ela vale só para este endereço, então não mexe nos outros produtos. **Não ligue o "Bot Fight Mode" por causa deste app:** ele vale para o domínio inteiro e pode atrapalhar o LocaBase e os outros sistemas.
+
+## Primeira configuração
+1. **Mais > Chaves Pix**: cadastre a chave que recebe. Faça um Pix de teste de valor baixo e confira o nome.
+2. **Mais > Moradores**: envie o convite com o código da casa. Cada um pede acesso, cria a própria senha e você aprova. Quem não usa celular pode ser cadastrado por você em "Cadastrar".
+3. **Deixe dois administradores.** Se só houver um e ele esquecer a senha, só o e-mail automático (abaixo) resolve.
+4. **Contas > Nova conta**: escolha "Todo mês, e o valor muda" para luz e água.
+5. Em cada celular: **Mais > Lembretes e som > Ligar notificações**. No iPhone, instale antes pelo Safari (Compartilhar > Adicionar à Tela de Início).
+
+## E-mail automático de nova senha (opcional)
+Usa o Resend, com um domínio já verificado lá:
+- `npx wrangler secret put RESEND_KEY --env producao`
+- `npx wrangler secret put EMAIL_REMETENTE --env producao` (exemplo: `Casa em Dia <casa@njsoftwares.com.br>`)
+
+Sem isso, "Esqueci minha senha" avisa o administrador, que manda o link pelo WhatsApp.
+
+## Limites que você precisa conhecer
+- **O Pix não se confirma sozinho.** A pessoa toca em "Já fiz o Pix" e o administrador confere no banco.
+- **Som com o app fechado** é o da notificação do celular, no volume dele. O alarme alto só toca com o app aberto.
+- **Anexos:** foto ou PDF de até 1,2 MB. As fotos são reduzidas sozinhas.
+- **Feriados:** só os nacionais, Carnaval e Corpus Christi.
+- **Senhas:** a proteção foi ajustada ao plano grátis da Cloudflare. Ao vender, use o plano pago e aumente `VOLTAS` em `src/seguranca.js`.
+- **Bancos D1:** este projeto usa um banco por ambiente. O plano grátis tem limite por conta, veja quantos você já usa.
+
+## O que entrou na versão 0.3
+- Pedido de acesso com código da casa e aprovação do administrador.
+- Proteções contra tentativas de invasão e excesso de pedidos (veja Segurança).
+- Créditos e contato em Mais > Sobre a plataforma.
+- O chat busca mais devagar quando a conversa está parada.
+
+## O que entrou na versão 0.2
+- **Assumir a parte de alguém:** na tela da conta, "Eu pago esta parte". O Pix sai com a soma. Para ser sempre assim (um idoso, por exemplo), use Mais > Moradores > Editar > "Quem paga a parte desta pessoa".
+- **Comprovante que avisa a casa:** ao tocar em "Já fiz o Pix", todos são avisados, o pagamento aparece no chat e qualquer morador abre o comprovante.
+- **Chat da casa:** atualiza a cada 2,5 segundos, com emojis e citação de pagamento.
+- **Períodos:** Mês, 3 meses, Ano ou datas escolhidas, com busca, em Contas, Gastos e Relatório.
+- **Chaves Pix:** dá para editar, e o campo só aceita os caracteres do tipo escolhido.
+- **Menu lateral:** o botão das três barrinhas recolhe e mostra.
+
+Emojis: o chat usa os do próprio aparelho. Para trocar por um pacote de imagens, mude a função `desenho` em `public/js/nucleo/emoji.js`.
+
+## Onde fica cada coisa
+| Pasta | O que tem |
+|---|---|
+| `public/css/` | Visual. As cores ficam no começo de `base.css` |
+| `public/js/app.js` | Liga cada endereço (#inicio, #contas...) à sua tela |
+| `public/js/nucleo/` | Peças usadas por todas as telas: servidor, períodos, emojis, alarme, pagamento |
+| `public/js/telas/` | Uma tela por arquivo: início, contas, chat, gastos, relatório... |
+| `src/rotas/` | O que o servidor faz: contas e pagamentos, chat, gastos, moradores, acesso |
+| `src/rotina.js` | Contas que se repetem e lembretes das 8h e 18h |
+| `src/pix.js` | Código Pix e conferência das chaves |
+| `src/protecao.js` | Limites por IP, origem e tamanho dos pedidos |
+| `migrations/` | Estrutura do banco. Nunca edite um arquivo já usado: crie o próximo (0003...) |
+| `testes/` | Teste automático. Rode com `TESTAR.bat` |
+
+Usa a biblioteca qrcode-generator (licença MIT) em `public/js/libs/qrcode.js` e a fonte Figtree (licença OFL) em `public/fontes/`.

@@ -1,0 +1,50 @@
+{
+  // Configuração da Cloudflare.
+  // O bloco de cima vale para o seu computador (INICIAR.bat). "beta" e "producao" são os ambientes na internet,
+  // cada um com o seu banco. Bancos, limites e variáveis precisam ser repetidos em cada ambiente.
+  "name": "casa-em-dia-local",
+  "main": "src/index.js",
+  "compatibility_date": "2026-10-01",
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  // Lembretes automáticos: 8h e 18h de Brasília (a Cloudflare usa o horário UTC).
+  "triggers": { "crons": ["0 11,21 * * *"] },
+  "observability": { "enabled": true },
+  "vars": { "CONTATO": "mailto:contato@njsoftwares.com.br" },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "casa-em-dia", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+  ],
+  // Limites por endereço (IP), por minuto. Toda a casa costuma sair pelo mesmo IP do Wi-Fi, por isso o geral é folgado.
+  "ratelimits": [
+    { "name": "LIMITE_GERAL", "namespace_id": "7121", "simple": { "limit": 600, "period": 60 } },
+    { "name": "LIMITE_ACESSO", "namespace_id": "7122", "simple": { "limit": 10, "period": 60 } }
+  ],
+  "env": {
+    "beta": {
+      "name": "casa-em-dia-beta",
+      "vars": { "CONTATO": "mailto:contato@njsoftwares.com.br" },
+      "d1_databases": [
+        { "binding": "DB", "database_name": "casa-em-dia-beta", "database_id": "COLE_AQUI_O_ID_DO_BANCO_BETA", "migrations_dir": "migrations" }
+      ],
+      "ratelimits": [
+        { "name": "LIMITE_GERAL", "namespace_id": "7111", "simple": { "limit": 600, "period": 60 } },
+        { "name": "LIMITE_ACESSO", "namespace_id": "7112", "simple": { "limit": 10, "period": 60 } }
+      ]
+    },
+    "producao": {
+      "name": "casa-em-dia",
+      // Só o endereço próprio fica aberto: os endereços *.workers.dev ficam desligados,
+      // para todo acesso passar pelas proteções do domínio na Cloudflare.
+      "workers_dev": false,
+      "preview_urls": false,
+      "routes": [{ "pattern": "casaemdia.njsoftwares.com.br", "custom_domain": true }],
+      "vars": { "CONTATO": "mailto:contato@njsoftwares.com.br" },
+      "d1_databases": [
+        { "binding": "DB", "database_name": "casa-em-dia", "database_id": "43df866b-cd1a-4c6c-8113-24faa12eafe1", "migrations_dir": "migrations" }
+      ],
+      "ratelimits": [
+        { "name": "LIMITE_GERAL", "namespace_id": "7101", "simple": { "limit": 600, "period": 60 } },
+        { "name": "LIMITE_ACESSO", "namespace_id": "7102", "simple": { "limit": 10, "period": 60 } }
+      ]
+    }
+  }
+}

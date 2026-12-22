@@ -1,0 +1,221 @@
+// Teste automático. Usa um banco separado, sem tocar nos seus dados.  Rodar: npm run teste
+import { spawn, execSync } from 'node:child_process';
+import { rmSync } from 'node:fs';
+import { diaUtil, feriados, dataNoMes, hoje, somarDias } from '../src/datas.js';
+import { gerarPix, crc16, normalizarChave } from '../src/pix.js';
+import { dividir } from '../src/rotas/contas.js';
+
+let ok = 0, ruins = 0;
+const certo = (nome, c) => { if (c) ok++; else { ruins++; console.log('  FALHOU:', nome); } };
+const lanca = (f) => { try { f(); return false; } catch { return true; } };
+
+// Datas
+certo('5º dia útil de jan/2027 é 08', diaUtil('2027-01', 5, 0) === '2027-01-08');
+certo('contando sábado é 07', diaUtil('2027-01', 5, 1) === '2027-01-07');
+certo('sexta-feira santa de 2027', feriados(2027).has('2027-03-26'));
+certo('dia 31 em fevereiro', dataNoMes('2027-02', 31) === '2027-02-28');
+// Pix
+certo('CRC padrão', crc16('123456789') === '29B1');
+// Exemplo público do manual do Banco Central
+const ex = '00020126580014br.gov.bcb.pix0136123e4567-e12b-12d1-a456-4266554400005204000053039865802BR5913Fulano de Tal6008BRASILIA62070503***6304';
+certo('CRC do exemplo do BC', crc16(ex) === '1D3D');
+const px = gerarPix({ chave: 'a@b.com', titular: 'José da Conceição Albuquerque Neto', cidade: 'São Pedro da Aldeia', valor: 1234, descricao: 'Água', codigo: 'CASA1' });
+certo('Pix com valor e sem acento', px.includes('540512.34') && px.includes('Agua') && /^[\x20-\x7e]+$/.test(px));
+certo('CPF errado é recusado', lanca(() => normalizarChave('cpf', '123.456.789-00')));
+certo('CPF certo passa', normalizarChave('cpf', '529.982.247-25') === '52998224725');
+certo('telefone vira +55', normalizarChave('telefone', '(22) 99999-0000') === '+5522999990000');
+// Divisão
+for (const v of [10000, 100, 7, 33333]) certo('soma da divisão ' + v, dividir(v, [1, 2, 3, 4, 5, 6], 4).reduce((s, p) => s + p.valor, 0) === v);
+
+const pasta = 'testes/.banco';
+rmSync(pasta, { recursive: true, force: true });
+execSync(`npx wrangler d1 migrations apply casa-em-dia --local --persist-to ${pasta}`, { stdio: 'ignore', env: { ...process.env, CI: '1' } });
+const U = 'http://localhost:8799';
+let log = '';
+// Liga o servidor de teste. Na 1ª parte os limites por IP ficam desligados (SEM_LIMITE), senão o próprio teste seria barrado.
+async function ligar(semLimite) {
+  const srv = spawn('npx', ['wrangler', 'dev', '--local', '--port', '8799', '--persist-to', pasta, '--test-scheduled', ...(semLimite ? ['--var', 'SEM_LIMITE:1'] : [])], { stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32', shell: process.platform === 'win32' });
+  srv.stdout.on('data', (d) => (log += d)); srv.stderr.on('data', (d) => (log += d));
+  for (let i = 0; i < 90; i++) { try { await fetch(U + '/api/situacao'); break; } catch { await new Promise((r) => setTimeout(r, 500)); } }
+  return srv;
+}
+async function desligar(srv) {
+  try { if (process.platform === 'win32') execSync(`taskkill /pid ${srv.pid} /T /F`, { stdio: 'ignore' }); else process.kill(-srv.pid); } catch {}
+  await new Promise((r) => setTimeout(r, 1500));
+}
+let srv = await ligar(true);
+
+function pessoa() {
+  let ck = '';
+  const f = async (metodo, caminho, corpo, extra = { 'X-Casa': '1' }) => {
+    const r = await fetch(U + '/api' + caminho, { method: metodo, headers: { Cookie: ck, 'Content-Type': 'application/json', ...extra }, body: metodo === 'GET' ? undefined : JSON.stringify(corpo || {}) });
+    const sc = r.headers.get('set-cookie'); if (sc) ck = sc.split(';')[0];
+    const d = (r.headers.get('content-type') || '').includes('json') ? await r.json() : {};
+    return { ...d, s: r.status };
+  };
+  return f;
+}
+try {
+  const adm = pessoa(), ana = pessoa(), bia = pessoa(), fora = pessoa();
+  certo('sem login não entra', (await fora('GET', '/painel')).s === 401);
+  certo('instala', (await adm('POST', '/instalar', { casa: 'Casa', nome: 'Admin', email: 'adm@x.com', senha: 'senha12345', autonomo: 1 })).s === 200);
+  certo('não instala duas vezes', (await fora('POST', '/instalar', { casa: 'X', nome: 'X', email: 'x@x.com', senha: 'senha12345' })).s === 400);
+  const criar = async (nome, telefone, p) => {
+    const r = await adm('POST', '/moradores', { nome, telefone, papel: 'morador', recebe_tipo: 'util', recebe_dia: 5 });
+    const t = r.link.split('senha-')[1];
+    certo('cria senha ' + nome, (await p('POST', '/nova-senha', { token: t, senha: 'minhasenha1' })).s === 200);
+    certo('link só vale uma vez', (await fora('POST', '/nova-senha', { token: t, senha: 'minhasenha1' })).s === 400);
+    return r.id;
+  };
+  const idAna = await criar('Ana', '22999990001', ana), idBia = await criar('Bia', '22999990002', bia);
+  certo('telefone repetido', (await adm('POST', '/moradores', { nome: 'Z', telefone: '22 99999-0001', recebe_dia: 5 })).s === 400);
+  certo('morador não cadastra', (await ana('POST', '/moradores', { nome: 'Z', telefone: '22999990009', recebe_dia: 5 })).s === 403);
+  certo('pedido sem cabeçalho é barrado', (await ana('POST', '/sair', {}, {})).s === 403);
+  certo('pedido vindo de outro site é barrado', (await ana('POST', '/avisos/lidos', {}, { 'X-Casa': '1', Origin: 'https://site-malicioso.com' })).s === 403);
+  certo('pedido grande demais é barrado', (await ana('POST', '/chat', { texto: 'x'.repeat(2100000) })).s === 413);
+  certo('resposta não pode ser guardada nem reinterpretada', await fetch(U + '/api/situacao').then((x) => x.headers.get('cache-control') === 'no-store' && x.headers.get('x-content-type-options') === 'nosniff'));
+  // pedir acesso e aprovação do administrador
+  const cod = (await adm('GET', '/eu')).casa.codigo, novo = pessoa(), pedido = { nome: 'Caio Novo', telefone: '22 98888-0001', senha: 'senhadocaio1' };
+  certo('admin tem o código da casa e morador não', /^[A-Z2-9]{6}$/.test(cod) && (await ana('GET', '/eu')).casa.codigo === undefined);
+  certo('pedido com código errado', (await novo('POST', '/pedir-acesso', { ...pedido, codigo: 'ZZZZZZ' })).s === 400);
+  certo('pedido de acesso', (await novo('POST', '/pedir-acesso', { ...pedido, codigo: cod.toLowerCase() })).s === 200);
+  certo('pedido repetido', (await novo('POST', '/pedir-acesso', { ...pedido, codigo: cod })).s === 400);
+  certo('pendente não entra', (await novo('POST', '/entrar', { login: '22988880001', senha: 'senhadocaio1' })).s === 403 && (await novo('GET', '/eu')).s === 401);
+  certo('pendente com senha errada não revela nada', (await novo('POST', '/entrar', { login: '22988880001', senha: 'outracoisa1' })).s === 401);
+  certo('admin é avisado do pedido', (await adm('GET', '/avisos')).avisos.some((a) => a.titulo === 'Caio Novo pediu acesso à casa') && (await adm('GET', '/painel')).pedidos.length === 1);
+  const idCaio = (await adm('GET', '/moradores')).moradores.find((u) => u.pendente).id;
+  certo('morador não aprova e não vê pendentes', (await ana('POST', `/moradores/${idCaio}/aprovar`)).s === 403 && (await ana('GET', '/moradores')).moradores.length === 3);
+  const cTeste = await adm('POST', '/contas', { descricao: 'Teste', categoria: 'Outros', valor: 3000, vencimento: hoje() });
+  certo('pendente não entra na divisão das contas', (await adm('GET', '/contas/' + cTeste.id)).conta.cotas.length === 3);
+  await adm('DELETE', '/contas/' + cTeste.id);
+  certo('admin aprova', (await adm('POST', `/moradores/${idCaio}/aprovar`)).s === 200 && (await novo('POST', '/entrar', { login: '22988880001', senha: 'senhadocaio1' })).s === 200 && (await novo('GET', '/eu')).nome === 'Caio Novo');
+  certo('não aprova duas vezes', (await adm('POST', `/moradores/${idCaio}/aprovar`)).s === 400);
+  certo('recusar apaga o pedido', (await fora('POST', '/pedir-acesso', { nome: 'Estranho', email: 'x@y.com', senha: 'qualquer123', codigo: cod })).s === 200
+    && (await adm('POST', `/moradores/${(await adm('GET', '/moradores')).moradores.find((u) => u.pendente).id}/recusar`)).s === 200 && (await fora('POST', '/entrar', { login: 'x@y.com', senha: 'qualquer123' })).s === 401);
+  const cod2 = (await adm('POST', '/casa/codigo')).codigo;
+  certo('trocar o código invalida o antigo', cod2 !== cod && (await fora('POST', '/pedir-acesso', { nome: 'Z', email: 'z@y.com', senha: 'qualquer123', codigo: cod })).s === 400);
+  // o Caio sai, para o resto do teste seguir com 3 moradores
+  await adm('PUT', '/moradores/' + idCaio, { nome: 'Caio Novo', telefone: '22988880001', papel: 'morador', recebe_dia: 5, ativo: 0 });
+  const chave = { apelido: 'Principal', tipo: 'cpf', chave: '52998224725', titular: 'Admin da Casa', cidade: 'São Pedro da Aldeia' };
+  const k = await adm('POST', '/chaves', chave);
+  certo('edita a chave Pix', (await adm('PUT', '/chaves/' + k.id, { ...chave, tipo: 'telefone', chave: '(22) 99999-0000' })).s === 200 && (await ana('GET', '/chaves')).chaves[0].chave === '+5522999990000');
+  certo('edição com chave errada é recusada', (await adm('PUT', '/chaves/' + k.id, { ...chave, chave: '111.111.111-11' })).s === 400);
+  certo('morador não edita chave', (await ana('PUT', '/chaves/' + k.id, chave)).s === 403);
+  const h = hoje(), m = h.slice(0, 7), per = `ini=${m}-01&fim=${dataNoMes(m, 31)}`;
+  const c1 = await adm('POST', '/contas', { descricao: 'Luz', categoria: 'Luz', valor: 10000, vencimento: h, pix_id: k.id, repetir: 'muda' });
+  let d = (await ana('GET', '/contas/' + c1.id)).conta;
+  certo('divide 100,00 por 3', d.cotas.reduce((s, q) => s + q.valor, 0) === 10000 && d.cotas.length === 3);
+  const qa = d.cotas.find((q) => q.usuario_id === idAna), qb = d.cotas.find((q) => q.usuario_id === idBia);
+  const pix = await ana('GET', `/contas/${c1.id}/pix`);
+  certo('pix da própria parte', pix.valor === qa.valor && pix.pix.includes((qa.valor / 100).toFixed(2)) && crc16(pix.pix.slice(0, -4)) === pix.pix.slice(-4));
+  // assumir a parte de outra pessoa
+  certo('Ana assume a parte da Bia', (await ana('POST', `/cotas/${qb.id}/assumir`)).s === 200);
+  const pix2 = await ana('GET', `/contas/${c1.id}/pix`);
+  certo('o Pix soma as duas partes', pix2.valor === qa.valor + qb.valor && pix2.partes.length === 2 && pix2.pix.includes((pix2.valor / 100).toFixed(2)));
+  certo('Bia fica sem nada a pagar', (await bia('GET', `/contas/${c1.id}/pix`)).s === 400 && (await bia('GET', '/painel')).abertas.length === 0);
+  certo('Bia vê quem paga por ela', (await bia('GET', '/painel')).assumidas[0].pagador === 'Ana');
+  certo('Bia foi avisada', (await bia('GET', '/avisos')).avisos.some((a) => a.titulo === 'Ana vai pagar a sua parte'));
+  certo('painel da Ana junta as partes', (await ana('GET', '/painel')).abertas[0].valor === pix2.valor && (await ana('GET', '/painel')).abertas[0].de_quem === 'Bia');
+  certo('Bia devolve para si', (await bia('POST', `/cotas/${qb.id}/assumir`, { desfazer: 1 })).s === 200 && (await ana('GET', `/contas/${c1.id}/pix`)).valor === qa.valor);
+  certo('responsável fixo', (await adm('PUT', '/moradores/' + idBia, { nome: 'Bia', telefone: '22999990002', papel: 'morador', recebe_dia: 5, ativo: 1, paga_por: idAna })).s === 200 && (await ana('GET', `/contas/${c1.id}/pix`)).valor === qa.valor + qb.valor);
+  const c0 = await adm('POST', '/contas', { descricao: 'Gás', categoria: 'Gás', valor: 9000, vencimento: h });
+  certo('conta nova já nasce com o responsável', (await adm('GET', '/contas/' + c0.id)).conta.cotas.find((q) => q.usuario_id === idBia).pagador_id === idAna);
+  certo('tira o responsável fixo', (await adm('PUT', '/moradores/' + idBia, { nome: 'Bia', telefone: '22999990002', papel: 'morador', recebe_dia: 5, ativo: 1 })).s === 200 && (await ana('GET', `/contas/${c1.id}/pix`)).valor === qa.valor);
+  certo('exclui conta sem pagamento', (await adm('DELETE', '/contas/' + c0.id)).s === 200);
+  // pagamento com comprovante
+  certo('data futura é recusada', (await ana('POST', `/contas/${c1.id}/informar`, { data: somarDias(h, 1) })).s === 400);
+  const jpg = '/9j/' + 'A'.repeat(400);
+  const an = await ana('POST', '/anexos', { nome: 'pix.jpg', dados: jpg });
+  certo('arquivo HTML é recusado', (await ana('POST', '/anexos', { nome: 'x.html', dados: btoa('<script>1</script>') })).s === 400);
+  certo('informa pagamento', (await ana('POST', `/contas/${c1.id}/informar`, { data: h, anexo_id: an.id, comentario: 'Paguei 🙂' })).status === 'informado');
+  certo('não informa duas vezes', (await ana('POST', `/contas/${c1.id}/informar`, { data: h })).s === 400);
+  certo('não informa pelo outro', (await ana('POST', `/contas/${c1.id}/informar`, { data: h, pagador_id: idBia })).s === 403);
+  certo('morador não confirma', (await ana('POST', `/contas/${c1.id}/confirmar`, { pagador_id: idAna })).s === 403);
+  certo('todos abrem o comprovante', (await adm('GET', '/anexos/' + an.id)).s === 200 && (await bia('GET', '/anexos/' + an.id)).s === 200);
+  certo('todos foram avisados', (await adm('GET', '/avisos')).avisos.some((a) => a.titulo.startsWith('Ana pagou')) && (await bia('GET', '/avisos')).avisos.some((a) => a.titulo.startsWith('Ana pagou')));
+  certo('todos veem quem pagou', (await bia('GET', `/contas?${per}`)).contas[0].cotas.find((q) => q.usuario_id === idAna).status === 'informado');
+  certo('admin tem 1 mensagem não lida', (await adm('GET', '/avisos')).chat === 1);
+  const ch = await bia('GET', '/chat');
+  certo('o pagamento apareceu no chat', ch.mensagens.length === 1 && ch.mensagens[0].cita.status === 'informado' && ch.mensagens[0].cita.valor === qa.valor && ch.mensagens[0].texto === 'Paguei 🙂');
+  certo('painel do admin pede conferência', (await adm('GET', '/painel')).conferir.length === 1);
+  certo('confirma', (await adm('POST', `/contas/${c1.id}/confirmar`, { pagador_id: idAna })).s === 200);
+  certo('o cartão do chat acompanha', (await bia('GET', '/chat')).mensagens[0].cita.status === 'pago');
+  certo('valor travado após pagamento', (await adm('PUT', '/contas/' + c1.id, { descricao: 'Luz', categoria: 'Luz', valor: 12000, vencimento: h, pix_id: k.id })).s === 400);
+  certo('não exclui conta paga', (await adm('DELETE', '/contas/' + c1.id)).s === 400);
+  certo('não assume parte já paga', (await bia('POST', `/cotas/${qa.id}/assumir`)).s === 400);
+  certo('morador não desfaz pagamento confirmado', (await ana('POST', `/contas/${c1.id}/devolver`)).s === 403);
+  certo('devolve com motivo', (await adm('POST', `/contas/${c1.id}/devolver`, { pagador_id: idAna, motivo: 'Não caiu' })).s === 200);
+  certo('morador vê o motivo', (await ana('GET', '/painel')).abertas[0].recusa === 'Não caiu');
+  certo('admin registra que recebeu em mãos', (await adm('POST', `/contas/${c1.id}/informar`, { data: h, pagador_id: idAna })).status === 'pago');
+  certo('e desfaz', (await adm('POST', `/contas/${c1.id}/devolver`, { pagador_id: idAna })).s === 200);
+  certo('muda valor sem pagamento', (await adm('PUT', '/contas/' + c1.id, { descricao: 'Luz', categoria: 'Luz', valor: 12000, vencimento: h, pix_id: k.id })).s === 200);
+  certo('divisão manual errada', (await adm('POST', '/contas', { descricao: 'Mercado', categoria: 'Mercado', valor: 5000, vencimento: h, valores: [{ id: idAna, valor: 2000 }] })).s === 400);
+  certo('e não deixa conta pela metade', (await adm('GET', `/contas?${per}`)).contas.length === 1);
+  certo('divisão manual certa', (await adm('POST', '/contas', { descricao: 'Mercado', categoria: 'Mercado', valor: 5000, vencimento: h, valores: [{ id: idAna, valor: 2000 }, { id: idBia, valor: 3000 }] })).s === 200);
+  const semV = await adm('POST', '/contas', { descricao: 'Água', categoria: 'Água', valor: null, vencimento: h, repetir: 'muda' });
+  certo('conta sem valor entra nas pendências', (await adm('GET', '/painel')).semValor.some((c) => c.id === semV.id));
+  certo('período sem contas', (await adm('GET', '/contas?ini=2020-01-01&fim=2020-12-31')).contas.length === 0);
+  certo('período invertido é recusado', (await adm('GET', `/contas?ini=${h}&fim=2020-01-01`)).s === 400);
+  // chat
+  certo('chat: mensagem vazia', (await ana('POST', '/chat', { texto: '   ' })).s === 400);
+  const m1 = await ana('POST', '/chat', { texto: 'Oi, gente' });
+  const novas = await bia('GET', '/chat?depois=' + ch.mensagens[0].id);
+  certo('chat: traz só as novas', novas.mensagens.length === 2 && novas.mensagens[1].texto === 'Oi, gente' && novas.mensagens[1].nome === 'Ana');
+  certo('chat: zera o contador ao abrir', (await bia('GET', '/avisos')).chat === 0 && (await adm('GET', '/avisos')).chat === 2);
+  certo('chat: cita um pagamento', (await bia('POST', '/chat', { texto: 'Esse aqui', cita_conta_id: c1.id, cita_pagador_id: idAna })).s === 200);
+  certo('chat: pagamento que não existe', (await ana('POST', '/chat', { texto: 'x', cita_conta_id: 999, cita_pagador_id: idAna })).s === 400);
+  certo('chat: outro morador não apaga', (await bia('DELETE', '/chat/' + m1.id)).s === 403);
+  certo('chat: quem escreveu apaga', (await ana('DELETE', '/chat/' + m1.id)).s === 200 && (await bia('GET', '/chat')).mensagens.find((x) => x.id === m1.id).texto === '');
+  certo('chat: pagamentos para citar', (await ana('GET', '/chat/pagamentos')).pagamentos.length === 0);
+  // gastos privados
+  const g = await ana('POST', '/gastos', { ambito: 'pessoal', descricao: 'Consulta', categoria: 'Saúde', valor: 20000, data: h, pago: 1, ir: 1, repetir: 1 });
+  certo('gasto criado', g.s === 200);
+  certo('admin não mexe no gasto dos outros', (await adm('PUT', '/gastos/' + g.id, { descricao: 'x', categoria: 'Saúde', valor: 1, data: h })).s === 404);
+  certo('admin não vê os gastos dos outros', (await adm('GET', `/gastos?ambito=pessoal&${per}`)).gastos.length === 0 && (await ana('GET', `/gastos?ambito=pessoal&${per}`)).gastos.length === 1);
+  certo('empresa só para autônomo', (await ana('GET', `/gastos?ambito=empresa&${per}`)).s === 403 && (await adm('GET', `/gastos?ambito=empresa&${per}`)).s === 200);
+  const an2 = await ana('POST', '/anexos', { nome: 'nota.jpg', dados: jpg });
+  certo('admin não abre anexo pessoal', (await adm('GET', '/anexos/' + an2.id)).s === 404);
+  certo('não usa anexo de outro', (await bia('POST', '/gastos', { ambito: 'pessoal', descricao: 'x', categoria: 'Saúde', valor: 1, data: h, anexo_id: an2.id })).s === 400);
+  certo('relatório', (await ana('GET', `/relatorio?tipo=pessoal&${per}`)).itens[0].ir === 1);
+  certo('relatório da casa', (await bia('GET', `/relatorio?tipo=casa&${per}`)).itens.length === 2);
+  certo('relatório inválido', (await ana('GET', '/relatorio?tipo=casa&ini=2026-13-01&fim=2026-12-31')).s === 400);
+  // rotina
+  const cron = (hora) => fetch(U + '/cdn-cgi/handler/scheduled?cron=x&time=' + Date.parse(h + `T${hora}:00:00Z`));
+  certo('rotina roda', (await cron(11)).ok);
+  await cron(11); await new Promise((r) => setTimeout(r, 1200));
+  const av = (await bia('GET', '/avisos')).avisos.filter((a) => a.alarme && a.titulo.match(/Falta pagar|Dia de pagamento/));
+  certo('lembrete sai uma vez só: ' + av.length, av.length === 1);
+  await cron(21); await new Promise((r) => setTimeout(r, 1200));
+  certo('à noite insiste no que vence hoje', (await bia('GET', '/avisos')).avisos.filter((a) => a.titulo.match(/Falta pagar|Dia de pagamento/)).length === 2);
+  certo('cobrar', (await adm('POST', `/moradores/${idBia}/cobrar`)).novo === true && (await adm('POST', `/moradores/${idBia}/cobrar`)).novo === false);
+  // administrador e bloqueio
+  const eu = await adm('GET', '/eu');
+  certo('último admin não pode sair', (await adm('PUT', '/moradores/' + eu.id, { nome: 'Admin', email: 'adm@x.com', papel: 'morador', recebe_dia: 5, ativo: 1 })).s === 400);
+  certo('esqueci', (await fora('POST', '/esqueci', { login: '22999990001' })).s === 200);
+  await new Promise((r) => setTimeout(r, 500));
+  certo('admin avisado da senha', (await adm('GET', '/avisos')).avisos.some((a) => a.titulo.includes('esqueceu a senha')));
+  for (let i = 0; i < 5; i++) await fora('POST', '/entrar', { login: '22999990002', senha: 'errada' });
+  certo('bloqueia após 5 erros', (await fora('POST', '/entrar', { login: '22999990002', senha: 'minhasenha1' })).s === 429);
+  certo('entra por WhatsApp', (await fora('POST', '/entrar', { login: '(22) 99999-0001', senha: 'minhasenha1' })).s === 200);
+  // quem sai da casa deixa de pagar pelos outros
+  const qaNova = (await ana('GET', '/contas/' + c1.id)).conta.cotas.find((q) => q.usuario_id === idAna); // a conta foi redividida, a parte tem outro número
+  certo('Bia assume a parte da Ana', (await bia('POST', `/cotas/${qaNova.id}/assumir`)).s === 200 && (await ana('GET', `/contas/${c1.id}/pix`)).s === 400);
+  certo('desativa morador', (await adm('PUT', '/moradores/' + idBia, { nome: 'Bia', telefone: '22999990002', papel: 'morador', recebe_dia: 5, ativo: 0 })).s === 200);
+  certo('e ele perde o acesso', (await bia('GET', '/painel')).s === 401);
+  certo('e a parte volta para a Ana', (await ana('GET', '/contas/' + c1.id)).conta.cotas.find((q) => q.usuario_id === idAna).pagador_id === idAna);
+  certo('chave de notificação', (await ana('GET', '/push')).chave.length === 87);
+  certo('endereço de push falso', (await ana('POST', '/push', { endereco: 'https://malicioso.com/x' })).s === 400);
+  certo('site abre', (await fetch(U + '/')).status === 200);
+  certo('site manda os cabeçalhos de segurança', await fetch(U + '/').then((x) => /frame-ancestors 'none'/.test(x.headers.get('content-security-policy') || '') && !!x.headers.get('strict-transport-security')));
+  // 2ª parte: com os limites ligados, a 11ª tentativa de entrar no mesmo minuto é barrada
+  await desligar(srv); srv = await ligar(false);
+  let barrou = 0, passou = 0;
+  for (let i = 0; i < 14; i++) { const x = await fora('POST', '/entrar', { login: 'ninguem@x.com', senha: 'errada12345' }); if (x.s === 429) barrou++; else if (x.s === 401) passou++; }
+  certo(`limite de tentativas por IP (passaram ${passou}, barradas ${barrou})`, passou <= 10 && barrou >= 4);
+  certo('o resto do app continua respondendo', (await ana('GET', '/eu')).s === 200);
+} catch (e) { ruins++; console.log('ERRO', e); }
+if (ruins) console.log(log.slice(-1500));
+await desligar(srv);
+rmSync(pasta, { recursive: true, force: true });
+console.log(`${ok} testes certos, ${ruins} com falha`);
+process.exit(ruins ? 1 : 0);

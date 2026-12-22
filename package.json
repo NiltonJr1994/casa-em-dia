@@ -1,0 +1,21 @@
+{
+  "name": "casa-em-dia",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "banco": "wrangler d1 migrations apply casa-em-dia --local",
+    "dev": "wrangler dev --local --port 8787",
+    "teste": "node testes/api.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  },
+  "optionalDependencies": {
+    "node-win-x64": "24.24.0"
+  },
+  "description": "Casa em Dia: contas compartilhadas da casa, com Pix, lembretes e chat.",
+  "author": "N. J. Softwares <contato@njsoftwares.com.br> (https://njsoftwares.com.br)",
+  "license": "UNLICENSED",
+  "homepage": "https://casaemdia.njsoftwares.com.br"
+}

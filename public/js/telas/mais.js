@@ -1,0 +1,50 @@
+// Menu "Mais" e as telas de cada pessoa: avisos, lembretes, letras e cores, perfil.
+import { api, html, estado, acoes, envios, recado, icone, avatar, opcoes, marcado, guardar, dataHora, recarregar, SOBRE } from '../nucleo/base.js';
+import { situacaoPush, textoPush, desligarPush } from '../nucleo/alarme.js';
+
+export const volta = html`<a class="voltar" href="#mais">${icone('antes')} Mais</a>`;
+const item = (l, t, s) => html`<li><a class="cheio" href="#${l}"><div><b>${t}</b><span>${s}</span></div>${icone('depois')}</a></li>`;
+
+export function mais() {
+  const eu = estado.eu, a = eu.papel === 'admin';
+  return html`<div class="pilha"><div class="com-av">${avatar(eu.nome, eu.id)}<div><h1>${eu.nome}</h1><span class="nota">${eu.casa.nome}${a ? ' · administrador' : ''}</span></div></div>
+  <section class="cartao"><ul class="lista">${item('relatorio', 'Relatório', 'Totais por período e por categoria')}${eu.autonomo ? item('empresa', 'Gastos da empresa', 'Notas, materiais, impostos') : ''}${item('lembretes', 'Lembretes e som', 'Notificações neste aparelho')}${item('perfil', 'Meu perfil', 'Contato, dia do salário e senha')}${item('aparencia', 'Letras e cores', 'Aumentar as letras, tema escuro')}</ul></section>
+  ${a ? html`<section class="cartao"><h2>Administração da casa</h2><ul class="lista">${item('moradores', 'Moradores', 'Cadastrar, enviar acesso e definir quem paga por quem')}${item('chaves', 'Chaves Pix', 'Para onde vai o dinheiro')}${item('fixas', 'Contas que se repetem', 'Luz, água, internet')}${item('casa', 'Dados da casa', 'Nome e contagem de dias úteis')}${item('historico', 'Histórico', 'Quem fez o quê')}</ul></section>` : ''}
+  <section class="cartao sobre"><h2>Sobre a plataforma</h2><dl class="dados"><div><dt>Aplicativo</dt><dd>Casa em Dia ${SOBRE.versao}</dd></div><div><dt>Desenvolvido por</dt><dd><a href="${SOBRE.site}" target="_blank" rel="noopener">${SOBRE.empresa}</a></dd></div><div><dt>Contato e suporte</dt><dd>${SOBRE.contato}</dd></div></dl></section>
+  <p><button class="leve" data-a="sair">Sair deste aparelho</button></p></div>`;
+}
+acoes.sair = async () => { await desligarPush().catch(() => {}); await api('POST', '/sair'); location.hash = 'entrar'; location.reload(); };
+
+export async function avisos() {
+  const { avisos: l } = await api('GET', '/avisos');
+  api('POST', '/avisos/lidos').then(() => { estado.naoLidos = 0; const n = document.querySelector('.sino i'); if (n) n.hidden = true; }).catch(() => {});
+  return html`<div class="topo"><h1>Avisos</h1></div>${l.length ? html`<section class="cartao"><ul class="lista">${l.map((a) => html`<li class="${a.lido ? '' : 'novo'}"><a class="cheio" href="#${a.link}"><div><b>${a.titulo}</b><span>${a.texto}</span><small>${dataHora(a.criado_em)}</small></div></a></li>`)}</ul></section>` : html`<p class="vazio">Nenhum aviso por enquanto.</p>`}`;
+}
+
+export async function lembretes() {
+  const s = await situacaoPush();
+  return html`${volta}<div class="topo"><h1>Lembretes e som</h1></div><div class="pilha">
+  <section class="cartao"><h2>Com o app fechado</h2><p>${textoPush[s]}</p>${s === 'desligada' ? html`<button data-a="ligarPush">Ligar notificações</button>` : s === 'ligada' ? html`<div class="botoes"><button data-a="testarPush">Enviar um teste</button><button class="leve" data-a="desligarPush">Desligar</button></div>` : ''}
+  <p class="nota">O volume é o da notificação do celular. Para ouvir melhor, aumente o volume de notificações nas configurações do aparelho.</p></section>
+  <section class="cartao"><h2>Com o app aberto</h2><p>Um alarme alto toca até você responder.</p><button data-a="testarSom">Ouvir o alarme</button><label class="marca"><input type="checkbox" id="com-som" ${marcado(guardar('som') !== 'nao')}> Tocar o alarme neste aparelho</label></section>
+  <section class="cartao"><h2>Quando o app lembra</h2><ul class="simples"><li>No dia em que o seu salário cai</li><li>3 dias antes, 1 dia antes e no dia do vencimento</li><li>Todo dia, às 8h e às 18h, se a conta estiver atrasada</li><li>Quando alguém paga, assume uma parte ou escreve no chat (sem alarme)</li></ul></section></div>`;
+}
+acoes.testarPush = async () => { const r = await api('POST', '/push/teste'); recado(r.aparelhos ? 'Teste enviado. Deve chegar em alguns segundos.' : 'O envio falhou. Desligue e ligue as notificações de novo.', !r.aparelhos); };
+document.addEventListener('change', (e) => {
+  if (e.target.id === 'com-som') guardar('som', e.target.checked ? 'sim' : 'nao');
+  if (e.target.name === 'letra' || e.target.name === 'tema') { guardar(e.target.name, e.target.value); aplicarAparencia(); }
+});
+export function aplicarAparencia() {
+  document.documentElement.style.fontSize = { normal: '', grande: '118%', enorme: '137%' }[guardar('letra') || 'normal'] || '';
+  const t = guardar('tema'); if (t === 'claro' || t === 'escuro') document.documentElement.setAttribute('data-theme', t === 'claro' ? 'light' : 'dark'); else if (!window.CASA_DEMO) document.documentElement.removeAttribute('data-theme');
+  if (guardar('menu') === 'fino') document.body.classList.add('menu-fino');
+}
+const escolha = (n, l, at) => html`<div class="escolhas">${l.map((o) => html`<label class="marca"><input type="radio" name="${n}" value="${o[0]}" ${marcado(o[0] === at)}> ${o[1]}</label>`)}</div>`;
+export const aparencia = () => html`${volta}<div class="topo"><h1>Letras e cores</h1></div><div class="duas"><section class="cartao"><h2>Tamanho das letras</h2>${escolha('letra', [['normal', 'Normal'], ['grande', 'Grande'], ['enorme', 'Muito grande']], guardar('letra') || 'normal')}</section><section class="cartao"><h2>Cores</h2>${escolha('tema', [['auto', 'Igual ao aparelho'], ['claro', 'Claro'], ['escuro', 'Escuro']], guardar('tema') || 'auto')}</section></div>`;
+
+export const salario = (u) => html`<label>Quando recebe o salário<select name="recebe_tipo">${opcoes([['util', 'Dia útil do mês'], ['fixo', 'Dia fixo do mês']], u.recebe_tipo)}</select></label><label>Qual dia<input name="recebe_dia" type="number" inputmode="numeric" min="1" max="31" required value="${u.recebe_dia}"><small>Para o 5º dia útil, digite 5.</small></label>`;
+export const contatos = (u) => html`<label>Nome<input name="nome" required maxlength="60" value="${u.nome}"></label><label>WhatsApp com DDD<input name="telefone" type="tel" inputmode="tel" value="${(u.telefone || '').replace(/^55/, '')}"></label><label>E-mail<input name="email" type="email" value="${u.email || ''}"></label>`;
+export const perfil = () => { const u = estado.eu; return html`${volta}<div class="topo"><h1>Meu perfil</h1></div><div class="pilha"><form data-f="perfil" class="cartao cad">${contatos(u)}${salario(u)}<label class="marca toda"><input type="checkbox" name="autonomo" ${marcado(u.autonomo)}> Sou autônomo e quero anotar os gastos da empresa</label><div class="acoes-form"><p class="erro" role="alert"></p><button type="submit">Salvar</button></div></form>
+  <form data-f="senha" class="cartao cad"><h2 class="toda">Trocar a senha</h2><label>Senha atual<input type="password" name="atual" required autocomplete="current-password"></label><label>Nova senha<input type="password" name="nova" required minlength="8" autocomplete="new-password"></label><div class="acoes-form"><p class="erro" role="alert"></p><button type="submit" class="leve">Trocar senha</button></div></form></div>`; };
+envios.perfil = async (d) => { await api('PUT', '/eu', d); estado.eu = await api('GET', '/eu'); recado('Perfil salvo.'); recarregar(); };
+envios.senha = async (d, f) => { await api('POST', '/eu/senha', d); f.reset(); recado('Senha trocada. Os outros aparelhos vão pedir a nova.'); };

@@ -1,0 +1,12 @@
+Copyright (c) 2026 N. J. Softwares. Todos os direitos reservados.
+
+Este código está publicado para consulta. Ele não pode ser copiado, modificado,
+distribuído ou usado comercialmente, no todo ou em parte, sem autorização por
+escrito da N. J. Softwares.
+
+Contato: contato@njsoftwares.com.br
+Site: https://njsoftwares.com.br
+
+Componentes de terceiros mantêm as próprias licenças:
+- qrcode-generator (MIT), em public/js/libs/qrcode.js
+- Fonte Figtree (SIL Open Font License 1.1), em public/fontes/
