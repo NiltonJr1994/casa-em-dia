@@ -4,12 +4,12 @@ Feito por N. J. Softwares. Contato: contato@njsoftwares.com.br
 
 "Casa em Dia" é um nome provisório. Antes de vender, pesquise a marca no INPI.
 
-## Usar no seu computador
+## Usar no seu computador (beta)
 1. Instale o Node.js LTS (nodejs.org), se ainda não tiver.
 2. Dê dois cliques em `INICIAR.bat`. Na primeira vez ele baixa o que falta, inclusive um Node.js atualizado que fica só nesta pasta (o do Windows não muda).
 3. Abra http://localhost:8787 e crie a casa. Quem cria vira administrador.
 
-No computador, só você acessa, e as notificações no celular não funcionam. Para os 6 moradores usarem, publique o beta.
+No computador, só você acessa, e as notificações no celular não funcionam. Os moradores usam a versão de produção.
 
 ## Publicar em produção
 Endereço: https://casaemdia.njsoftwares.com.br (o banco `casa-em-dia` já está criado e configurado).
@@ -22,11 +22,11 @@ Para publicar uma versão nova depois, é só rodar o mesmo arquivo. Os dados n�
 
 Se der erro falando em "account", é porque o seu login tem mais de uma conta: rode `npx wrangler whoami`, copie o Account ID e acrescente a linha `"account_id": "..."` no começo do `wrangler.jsonc`.
 
-## Publicar o beta
-Endereço: https://casaemdia-beta.njsoftwares.com.br (banco `casa-em-dia-beta`, separado do de produção).
+## Beta: só no seu computador
+O beta não fica na internet. Ele é o que roda com o `INICIAR.bat`, em http://localhost:8787, com um banco próprio dentro da pasta do projeto (`.wrangler`).
 
-Dê dois cliques em `PUBLICAR-BETA.bat`. Funciona igual ao de produção; o código de instalação do beta fica em `.codigo-instalacao-beta.txt`.
-O caminho de toda mudança: testar no beta e, estando bom, rodar o `PUBLICAR-PRODUCAO.bat`. No GitHub, a branch `beta` acompanha o beta e a `main` acompanha a produção.
+O caminho de toda mudança: testar no beta local e, estando bom, rodar o `PUBLICAR-PRODUCAO.bat`. Os dados do beta nunca sobem para a produção.
+No GitHub, a branch `beta` guarda o que está em teste e a `main` guarda o que está em produção.
 
 **Não coloque o login da conta Cloudflare (Access) no app**: os moradores não conseguiriam entrar e as notificações falhariam.
 

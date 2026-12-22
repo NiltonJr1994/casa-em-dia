@@ -2,5 +2,5 @@ node_modules
 .wrangler
 .dev.vars
 testes/.banco
-# Códigos de instalação gerados ao publicar. Nunca vão para o GitHub.
+# Código de instalação gerado ao publicar. Nunca vai para o GitHub.
 .codigo-instalacao*.txt
