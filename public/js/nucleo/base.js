@@ -2,7 +2,7 @@
 // formatar valores e datas, janela por cima, botões e formulários.
 export const estado = { eu: null, naoLidos: 0, chat: 0 };
 // Quem fez e como falar com quem fez. Aparece na entrada e em Mais > Sobre.
-export const SOBRE = { versao: '0.6.1', empresa: 'N. J. Softwares', site: 'https://njsoftwares.com.br', contato: 'contato@njsoftwares.com.br' };
+export const SOBRE = { versao: '0.6.2', empresa: 'N. J. Softwares', site: 'https://njsoftwares.com.br', contato: 'contato@njsoftwares.com.br' };
 
 // html`...` monta a tela e já protege contra código digitado por alguém em um campo.
 class Pronto { constructor(t) { this.t = t; } toString() { return this.t; } }

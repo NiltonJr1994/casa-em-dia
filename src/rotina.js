@@ -3,19 +3,22 @@
 import { hoje, somarDias, somarMeses, diasEntre, dataNoMes, diaDeReceber, br } from './datas.js';
 import { avisar, avisarAdmins } from './avisos.js';
 import { agora, reais } from './util.js';
-import { dividirConta, redividirAutomaticas } from './rotas/contas.js';
+import { dividirConta, conferirDivisao } from './rotas/contas.js';
 import { lembretesDe } from './fotos.js';
 
+// Cada repetição começa no mês da primeira conta (ou gasto): nunca cria nada para um mês anterior.
 async function criarFixas(env, casaId, m) {
-  const { results } = await env.DB.prepare(`SELECT f.* FROM contas_fixas f WHERE f.casa_id = ? AND f.ativo = 1
-    AND NOT EXISTS (SELECT 1 FROM contas c WHERE c.fixa_id = f.id AND c.mes = ?)`).bind(casaId, m).all();
+  const { results } = await env.DB.prepare(`SELECT f.* FROM contas_fixas f WHERE f.casa_id = ?1 AND f.ativo = 1
+    AND NOT EXISTS (SELECT 1 FROM contas c WHERE c.fixa_id = f.id AND c.mes = ?2)
+    AND COALESCE((SELECT MIN(c.mes) FROM contas c WHERE c.fixa_id = f.id), ?2) <= ?2`).bind(casaId, m).all();
   for (const f of results) {
     const r = await env.DB.prepare(`INSERT OR IGNORE INTO contas (casa_id, fixa_id, descricao, categoria, valor, vencimento, mes, pix_id, pessoas, criado_em)
       VALUES (?,?,?,?,?,?,?,?,?,?)`).bind(casaId, f.id, f.descricao, f.categoria, f.valor, dataNoMes(m, f.dia), m, f.pix_id, f.pessoas, agora()).run();
     if (r.meta.changes && f.valor) await dividirConta(env, casaId, r.meta.last_row_id, f.valor, f.pessoas);
   }
-  const { results: gastos } = await env.DB.prepare(`SELECT f.* FROM gastos_fixos f JOIN usuarios u ON u.id = f.usuario_id WHERE u.casa_id = ? AND u.ativo = 1 AND f.ativo = 1
-    AND NOT EXISTS (SELECT 1 FROM gastos g WHERE g.fixo_id = f.id AND g.mes = ?)`).bind(casaId, m).all();
+  const { results: gastos } = await env.DB.prepare(`SELECT f.* FROM gastos_fixos f JOIN usuarios u ON u.id = f.usuario_id WHERE u.casa_id = ?1 AND u.ativo = 1 AND f.ativo = 1
+    AND NOT EXISTS (SELECT 1 FROM gastos g WHERE g.fixo_id = f.id AND g.mes = ?2)
+    AND COALESCE((SELECT MIN(g.mes) FROM gastos g WHERE g.fixo_id = f.id), ?2) <= ?2`).bind(casaId, m).all();
   if (gastos.length) await env.DB.batch(gastos.map((f) => env.DB.prepare(`INSERT OR IGNORE INTO gastos (usuario_id, fixo_id, ambito, descricao, categoria, valor, data, mes, pago, ir)
       VALUES (?,?,?,?,?,?,?,?,0,?)`).bind(f.usuario_id, f.id, f.ambito, f.descricao, f.categoria, f.valor, dataNoMes(m, f.dia), m, f.ir)));
 }
@@ -31,11 +34,11 @@ export async function rotinaDaCasa(env, casa, periodo = 'dia') {
   await criarFixas(env, casa.id, m);
   if (Number(h.slice(8)) >= 25) await criarFixas(env, casa.id, somarMeses(m, 1));
 
+  // Antes dos lembretes, para o valor avisado já sair certo.
+  await conferirDivisao(env, casa.id);
   const { results } = await env.DB.prepare(`SELECT SUM(q.valor) AS valor, c.descricao, c.vencimento, u.id, u.recebe_tipo, u.recebe_dia FROM cotas q
     JOIN contas c ON c.id = q.conta_id JOIN usuarios u ON u.id = q.pagador_id
     WHERE c.casa_id = ? AND c.excluida = 0 AND q.status = 'pendente' AND u.ativo = 1 GROUP BY c.id, u.id ORDER BY c.vencimento`).bind(casa.id).all();
-  // Confere uma vez por dia se todas as contas "de todos" estão divididas entre todos da casa.
-  await redividirAutomaticas(env, casa.id);
   const porPessoa = new Map(), regra = lembretesDe(casa);
   for (const q of results) porPessoa.set(q.id, [...(porPessoa.get(q.id) || []), q]);
   for (const [id, cotas] of porPessoa) {

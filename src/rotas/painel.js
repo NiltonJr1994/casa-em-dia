@@ -2,11 +2,12 @@
 import { Erro, periodo } from '../util.js';
 import { hoje, diaDeReceber, somarMeses, dataNoMes } from '../datas.js';
 import { rotinaSeFaltar } from '../rotina.js';
-import { listarContas } from './contas.js';
+import { listarContas, conferirDivisao } from './contas.js';
 
 export default [
   ['GET', '/painel', 'logado', async ({ env, eu }) => {
     await rotinaSeFaltar(env, eu);
+    await conferirDivisao(env, eu.casa_id);
     const h = hoje(), m = h.slice(0, 7), adm = eu.papel === 'admin';
     const q = (sql, ...v) => env.DB.prepare(sql).bind(...v).all().then((r) => r.results);
     // O que EU pago: minha parte e as que assumi, juntas por conta.

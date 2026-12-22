@@ -8,22 +8,16 @@ import { registrar, anexoMeu } from './geral.js';
 
 export const ativos = async (env, casaId) => (await env.DB.prepare('SELECT id, nome, papel, paga_por FROM usuarios WHERE casa_id = ? AND ativo = 1 ORDER BY id').bind(casaId).all()).results;
 
-// Divide em partes iguais, sempre com 2 casas (centavos inteiros), que é o que o Pix aceita.
-// Todos pagam o mesmo valor. Os centavos que sobram ficam em UMA parte só: começa na última
-// e, na hora de pagar, passa para quem ainda não pagou (veja "passarSobra"). Assim sobra para o último a pagar.
-export function dividir(valor, ids) {
-  const base = Math.floor(valor / ids.length), sobra = valor % ids.length;
-  return ids.map((id, i) => ({ id, valor: base + (i === ids.length - 1 ? sobra : 0) }));
-}
-
 // Quem vai pagar agora está com os centavos de sobra e ainda há outra pessoa sem pagar? A sobra passa para ela.
 async function passarSobra(env, contaId, pagadorId) {
   const { results } = await env.DB.prepare('SELECT id, pagador_id, valor, status FROM cotas WHERE conta_id = ? ORDER BY id').bind(contaId).all();
   if (results.length < 2) return;
-  const base = Math.min(...results.map((q) => q.valor)), maiores = results.filter((q) => q.valor > base);
+  const abertas = results.filter((q) => q.status === 'pendente');
+  if (abertas.length < 2) return; // é o último a pagar: a sobra fica com ele
+  const base = Math.min(...abertas.map((q) => q.valor)), maiores = abertas.filter((q) => q.valor > base);
   if (maiores.length !== 1) return; // não é divisão em partes iguais
   const dona = maiores[0], sobra = dona.valor - base;
-  if (sobra >= results.length || dona.status !== 'pendente' || dona.pagador_id !== pagadorId) return;
+  if (sobra >= results.length || dona.pagador_id !== pagadorId) return;
   const outras = results.filter((q) => q.status === 'pendente' && q.pagador_id !== pagadorId);
   if (!outras.length) return; // é o último a pagar: a sobra fica com ele
   const alvo = outras[outras.length - 1];
@@ -33,46 +27,66 @@ async function passarSobra(env, contaId, pagadorId) {
   ]);
 }
 
-// Contas com divisão automática (pessoas = 'todos') acompanham quem mora na casa: quando alguém entra ou sai,
-// são divididas de novo. Só as que ainda não venceram e em que ninguém pagou, para não mexer em valor já pago.
-// Refaz a divisão de TODAS as contas "de todos" da casa, novas ou antigas, em dia ou atrasadas.
-// Chamada quando alguém entra ou sai, quando muda o número de pessoas da casa e uma vez por dia.
-// Devolve quantas contas mudaram.
+// ---------- divisão ----------
+// Regra única, usada ao criar, ao editar e quando muda quem mora na casa:
+//  1. quem já pagou (ou avisou que pagou) fica como está;
+//  2. o que falta é dividido em partes iguais entre os outros, com 2 casas, que é o que o Pix aceita;
+//  3. os centavos que sobram ficam em UMA parte só e, na hora de pagar, passam para o último a pagar ("passarSobra").
+// "lugares" é quantas pessoas dividem ao todo (pode haver gente da casa ainda sem cadastro).
+// Devolve null se já está certo ou se não há o que dividir.
+export function partesIguais(valor, cotas, quem, gente, lugares) {
+  const feitas = cotas.filter((q) => q.status !== 'pendente'), abertas = cotas.filter((q) => q.status === 'pendente');
+  const devem = quem.filter((u) => !feitas.some((q) => q.usuario_id === u.id));
+  const n = Math.max(lugares - feitas.length, devem.length), falta = valor - feitas.reduce((s, q) => s + q.valor, 0);
+  if (!devem.length || falta < n) return null;
+  const base = Math.floor(falta / n), completa = devem.length === n;
+  const novas = devem.map((u, i) => ({ id: u.id, pagador: pagadorDe(u, cotas, gente), valor: base + (completa && i === devem.length - 1 ? falta % n : 0) }));
+  // Já está certo quando são as mesmas pessoas e a diferença entre as partes é só a sobra de centavos.
+  const folga = Math.max(lugares, cotas.length), v = abertas.map((q) => q.valor);
+  const certo = abertas.length === novas.length && novas.every((p) => abertas.some((q) => q.usuario_id === p.id && q.pagador_id === p.pagador))
+    && (completa ? v.reduce((s, x) => s + x, 0) === falta && Math.max(...v) - Math.min(...v) < folga : v.every((x) => Math.abs(x - base) < folga));
+  return certo ? null : novas;
+}
+
+// Quem paga a parte: mantém quem já tinha assumido; senão, o responsável fixo; senão, a própria pessoa.
+function pagadorDe(u, cotas, gente) {
+  const mora = (id) => gente.some((g) => g.id === id), antiga = cotas.find((q) => q.usuario_id === u.id);
+  return antiga && mora(antiga.pagador_id) ? antiga.pagador_id : mora(u.paga_por) ? u.paga_por : u.id;
+}
+
+// Grava as partes em aberto. Nunca mexe em parte paga, e mantém o recado de "Pix não caiu" de quem continua na conta.
+async function gravarPartes(env, contaId, cotas, novas) {
+  const abertas = cotas.filter((q) => q.status === 'pendente');
+  await env.DB.batch([
+    ...abertas.filter((q) => !novas.some((p) => p.id === q.usuario_id)).map((q) => env.DB.prepare("DELETE FROM cotas WHERE id = ? AND status = 'pendente'").bind(q.id)),
+    ...novas.map((p) => {
+      const q = abertas.find((x) => x.usuario_id === p.id);
+      return q ? env.DB.prepare("UPDATE cotas SET valor = ?, pagador_id = ? WHERE id = ? AND status = 'pendente'").bind(p.valor, p.pagador, q.id)
+        : env.DB.prepare('INSERT INTO cotas (conta_id, usuario_id, pagador_id, valor) VALUES (?,?,?,?)').bind(contaId, p.id, p.pagador, p.valor);
+    }),
+  ]);
+}
+
+// Confere TODAS as contas "de todos" da casa, novas ou antigas, em dia ou atrasadas, e refaz as que não batem.
+// Devolve quantas mudaram.
 export async function redividirAutomaticas(env, casaId) {
-  const { results } = await env.DB.prepare("SELECT id, valor FROM contas WHERE casa_id = ? AND pessoas = 'todos' AND excluida = 0 AND valor IS NOT NULL").bind(casaId).all();
-  if (!results.length) return 0;
-  const gente = await ativos(env, casaId), n = await tamanhoDaCasa(env, casaId, gente.length);
+  const { results: contas } = await env.DB.prepare("SELECT id, valor FROM contas WHERE casa_id = ? AND pessoas = 'todos' AND excluida = 0 AND valor IS NOT NULL").bind(casaId).all();
+  if (!contas.length) return 0;
+  const gente = await ativos(env, casaId), lugares = await tamanhoDaCasa(env, casaId, gente.length);
+  const porConta = new Map();
+  for (const q of (await env.DB.prepare("SELECT q.id, q.conta_id, q.usuario_id, q.pagador_id, q.valor, q.status FROM cotas q JOIN contas c ON c.id = q.conta_id WHERE c.casa_id = ? AND c.pessoas = 'todos' AND c.excluida = 0 ORDER BY q.id").bind(casaId).all()).results) porConta.set(q.conta_id, [...(porConta.get(q.conta_id) || []), q]);
   let mudaram = 0;
-  for (const c of results) if (await redividirConta(env, c, gente, n)) mudaram++;
+  for (const c of contas) {
+    const cotas = porConta.get(c.id) || [], novas = partesIguais(c.valor, cotas, gente, gente, lugares);
+    if (novas) { await gravarPartes(env, c.id, cotas, novas); mudaram++; }
+  }
   return mudaram;
 }
 
-// Uma conta: quem já pagou (ou avisou que pagou) fica como está; o que falta é dividido em partes iguais
-// entre todos os outros da casa, inclusive quem acabou de entrar.
-async function redividirConta(env, c, gente, n) {
-  const cotas = (await env.DB.prepare('SELECT usuario_id, pagador_id, valor, status FROM cotas WHERE conta_id = ? ORDER BY id').bind(c.id).all()).results;
-  const feitas = cotas.filter((q) => q.status !== 'pendente'), abertas = cotas.filter((q) => q.status === 'pendente');
-  if (cotas.length && !abertas.length && feitas.length >= n) return false;                 // todos já pagaram
-  // Conta com um valor diferente para cada pessoa (divisão feita à mão): não mexe.
-  if (abertas.length > 1 && Math.max(...abertas.map((q) => q.valor)) - Math.min(...abertas.map((q) => q.valor)) >= Math.max(n, abertas.length)) return false;
-  const devem = gente.filter((u) => !feitas.some((q) => q.usuario_id === u.id));
-  const lugares = Math.max(n - feitas.length, devem.length), falta = c.valor - feitas.reduce((s, q) => s + q.valor, 0);
-  if (!devem.length || falta < lugares) return false;
-  const base = Math.floor(falta / lugares), sobra = falta % lugares, completa = devem.length === lugares;
-  const novas = devem.map((u, i) => {
-    const antiga = abertas.find((q) => q.usuario_id === u.id);
-    // mantém quem assumiu a parte de quem, se essa pessoa ainda estiver na casa
-    const pagador = antiga && gente.some((g) => g.id === antiga.pagador_id) ? antiga.pagador_id : gente.some((g) => g.id === u.paga_por) ? u.paga_por : u.id;
-    return { usuario: u.id, pagador, valor: base + (completa && i === devem.length - 1 ? sobra : 0) };
-  });
-  // Já está certo? Então não grava nada (a sobra de centavos pode estar com qualquer um dos que faltam pagar).
-  const soma = (l) => l.reduce((s, q) => s + q.valor, 0);
-  if (abertas.length === novas.length && soma(abertas) === soma(novas) && novas.every((q) => { const a = abertas.find((x) => x.usuario_id === q.usuario); return a && a.pagador_id === q.pagador && Math.abs(a.valor - base) <= sobra; })) return false;
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM cotas WHERE conta_id = ? AND status = 'pendente'").bind(c.id),
-    ...novas.map((q) => env.DB.prepare('INSERT INTO cotas (conta_id, usuario_id, pagador_id, valor) VALUES (?,?,?,?)').bind(c.id, q.usuario, q.pagador, q.valor)),
-  ]);
-  return true;
+// Chamada sempre que alguém abre o início, as contas ou o Pix: o que aparece na tela já está dividido certo.
+// Se falhar (por exemplo, alguém pagou neste mesmo instante), mostra como está e acerta na próxima vez.
+export async function conferirDivisao(env, casaId) {
+  try { return await redividirAutomaticas(env, casaId); } catch (e) { console.error('conferir divisão', casaId, e); return 0; }
 }
 
 // Quantas pessoas dividem as contas: o número que o administrador informou ou, se for maior, quem já está cadastrado.
@@ -89,41 +103,43 @@ function comVagas(c) {
   return c;
 }
 
+// Divide uma conta ao criar ou editar. Devolve quem passou a pagar um valor diferente: [{ pagador, valor }].
 export async function dividirConta(env, casaId, contaId, valor, pessoas, valores = null) {
-  const gente = await ativos(env, casaId), validos = gente.map((u) => u.id);
-  let partes;
+  const gente = await ativos(env, casaId), nome = (id) => primeiro((gente.find((u) => u.id === id) || {}).nome || 'Alguém');
+  const cotas = (await env.DB.prepare('SELECT id, usuario_id, pagador_id, valor, status FROM cotas WHERE conta_id = ? ORDER BY id').bind(contaId).all()).results;
+  const feitas = cotas.filter((q) => q.status !== 'pendente');
+  let novas;
   if (valores) {
-    partes = valores.filter((p) => p.valor > 0).map((p) => ({ id: Number(p.id), valor: centavos(p.valor) }));
-    if (partes.some((p) => !validos.includes(p.id)) || new Set(partes.map((p) => p.id)).size !== partes.length) throw new Erro('Confira os moradores da divisão.');
+    const partes = valores.filter((p) => p.valor > 0).map((p) => ({ id: Number(p.id), valor: centavos(p.valor) }));
+    if (new Set(partes.map((p) => p.id)).size !== partes.length || partes.some((p) => !gente.some((u) => u.id === p.id) && !feitas.some((q) => q.usuario_id === p.id))) throw new Erro('Confira os moradores da divisão.');
+    for (const q of feitas) {
+      const p = partes.find((x) => x.id === q.usuario_id);
+      if (gente.some((u) => u.id === q.usuario_id) && (!p || p.valor !== q.valor)) throw new Erro(`${nome(q.usuario_id)} já pagou ${reais(q.valor)}. Para mudar essa parte, desfaça o pagamento primeiro.`);
+      if (!p) partes.push({ id: q.usuario_id, valor: q.valor }); // pagou e saiu da casa
+    }
     const soma = partes.reduce((s, p) => s + p.valor, 0);
     if (soma !== valor) throw new Erro(`As partes somam ${reais(soma)}, mas a conta é de ${reais(valor)}.`);
+    novas = partes.filter((p) => !feitas.some((q) => q.usuario_id === p.id)).map((p) => ({ ...p, pagador: pagadorDe(gente.find((u) => u.id === p.id), cotas, gente) }));
   } else {
-    const ids = pessoas === 'todos' ? validos : validos.filter((i) => JSON.parse(pessoas).includes(i));
-    if (!ids.length) throw new Erro('Escolha pelo menos um morador.');
+    const quem = pessoas === 'todos' ? gente : gente.filter((u) => JSON.parse(pessoas).includes(u.id));
+    if (!quem.length) throw new Erro('Escolha pelo menos um morador.');
+    const saiu = pessoas !== 'todos' && feitas.find((q) => gente.some((u) => u.id === q.usuario_id) && !quem.some((u) => u.id === q.usuario_id));
+    if (saiu) throw new Erro(`${nome(saiu.usuario_id)} já pagou esta conta. Para tirar da divisão, desfaça o pagamento primeiro.`);
+    const devem = quem.filter((u) => !feitas.some((q) => q.usuario_id === u.id));
     // "Todos": divide pelo número de pessoas da casa, mesmo que algumas ainda não tenham cadastro.
-    const n = pessoas === 'todos' ? await tamanhoDaCasa(env, casaId, ids.length) : ids.length;
-    if (valor < n) throw new Erro('O valor é pequeno demais para dividir.');
-    partes = n > ids.length ? ids.map((id) => ({ id, valor: Math.floor(valor / n) })) : dividir(valor, ids);
+    const lugares = pessoas === 'todos' ? await tamanhoDaCasa(env, casaId, gente.length) : feitas.length + devem.length;
+    if (!feitas.length && valor < lugares) throw new Erro('O valor é pequeno demais para dividir.');
+    if (pessoas !== 'todos' && feitas.length && devem.length && valor - feitas.reduce((s, q) => s + q.valor, 0) < devem.length) throw new Erro('Esta conta já está toda paga. Para incluir mais alguém, desfaça um pagamento primeiro.');
+    novas = partesIguais(valor, cotas, quem, gente, lugares);
   }
-  // Quem paga cada parte: mantém quem já tinha assumido; senão, o responsável fixo; senão, a própria pessoa.
-  const ja = new Map((await env.DB.prepare('SELECT usuario_id, pagador_id FROM cotas WHERE conta_id = ?').bind(contaId).all()).results.map((q) => [q.usuario_id, q.pagador_id]));
-  const pagador = (id) => {
-    if (validos.includes(ja.get(id))) return ja.get(id);
-    const fixo = gente.find((u) => u.id === id).paga_por;
-    return validos.includes(fixo) ? fixo : id;
-  };
-  partes = partes.map((p) => ({ ...p, pagador: pagador(p.id) }));
-  await env.DB.batch([
-    env.DB.prepare('DELETE FROM cotas WHERE conta_id = ?').bind(contaId),
-    ...partes.map((p) => env.DB.prepare('INSERT INTO cotas (conta_id, usuario_id, pagador_id, valor) VALUES (?,?,?,?)').bind(contaId, p.id, p.pagador, p.valor)),
-  ]);
-  return partes;
+  if (!novas) return [];
+  await gravarPartes(env, contaId, cotas, novas);
+  const somar = (l, pag) => l.filter((x) => (x.pagador || x.pagador_id) === pag).reduce((s, x) => s + x.valor, 0), abertas = cotas.filter((q) => q.status === 'pendente');
+  return [...new Set(novas.map((p) => p.pagador))].map((pag) => ({ pagador: pag, valor: somar(novas, pag) })).filter((x) => x.valor !== somar(abertas, x.pagador));
 }
 
-async function avisarNova(env, eu, conta, partes) {
-  const porPagador = new Map();
-  for (const p of partes) porPagador.set(p.pagador, (porPagador.get(p.pagador) || 0) + p.valor);
-  for (const [id, valor] of porPagador) if (id !== eu.id) await avisar(env, id, { titulo: `${conta.descricao}: você paga ${reais(valor)}`, texto: `Vence dia ${br(conta.vencimento)}. Toque para pagar com Pix.`, link: 'conta-' + conta.id });
+async function avisarNova(env, eu, conta, mudou) {
+  for (const { pagador, valor } of mudou) if (pagador !== eu.id) await avisar(env, pagador, { titulo: `${conta.descricao}: você paga ${reais(valor)}`, texto: `${conta.vencimento < hoje() ? 'Venceu' : 'Vence'} dia ${br(conta.vencimento)}. Toque para pagar com Pix.`, link: 'conta-' + conta.id });
 }
 
 const pessoasDe = (v) => {
@@ -131,6 +147,8 @@ const pessoasDe = (v) => {
   if (!Array.isArray(v) || !v.length || !v.every(Number.isInteger)) throw new Erro('Escolha pelo menos um morador.');
   return JSON.stringify([...new Set(v)]);
 };
+// Com um valor para cada pessoa, a conta é só de quem tem valor: nunca é "de todos".
+const pessoasDoCorpo = (corpo) => pessoasDe(corpo.valores ? corpo.valores.filter((p) => p.valor > 0).map((p) => Number(p.id)) : corpo.pessoas);
 const pixDe = async (env, casaId, id) => {
   if (!id) return null;
   if (!(await env.DB.prepare('SELECT id FROM chaves_pix WHERE id = ? AND casa_id = ? AND ativo = 1').bind(id, casaId).first())) throw new Erro('Escolha uma chave Pix cadastrada.');
@@ -162,7 +180,7 @@ export async function listarContas(env, casaId, ini, fim) {
 }
 
 export default [
-  ['GET', '/contas', 'logado', async ({ env, eu, url }) => ({ contas: await listarContas(env, eu.casa_id, ...periodo(url)) })],
+  ['GET', '/contas', 'logado', async ({ env, eu, url }) => { await conferirDivisao(env, eu.casa_id); return { contas: await listarContas(env, eu.casa_id, ...periodo(url)) }; }],
 
   // Ajuda o administrador a escolher o vencimento: quem recebe o salário depois dele?
   ['GET', '/recebimentos', 'admin', async ({ env, eu, url }) => {
@@ -174,11 +192,14 @@ export default [
 
   // Todos os moradores veem a divisão inteira: quem já pagou, quando e o comprovante.
   ['GET', '/contas/:id', 'logado', async ({ env, eu, id }) => {
+    await conferirDivisao(env, eu.casa_id);
     const c = await env.DB.prepare(`SELECT c.*, p.apelido AS pix_apelido, p.titular AS pix_titular, p.chave AS pix_chave FROM contas c LEFT JOIN chaves_pix p ON p.id = c.pix_id WHERE c.id = ? AND c.casa_id = ? AND c.excluida = 0`).bind(id, eu.casa_id).first();
     if (!c) throw new Erro('Conta não encontrada.', 404);
     const { results } = await env.DB.prepare(`SELECT q.*, u.nome, g.nome AS pagador_nome, k.nome AS confirmado_nome FROM cotas q JOIN usuarios u ON u.id = q.usuario_id
       JOIN usuarios g ON g.id = q.pagador_id LEFT JOIN usuarios k ON k.id = q.confirmado_por WHERE q.conta_id = ? ORDER BY u.nome`).bind(id).all();
     c.cotas = results;
+    // Conta só de algumas pessoas: quem mora na casa e não está nela.
+    c.fora = c.pessoas === 'todos' || !c.valor ? [] : (await ativos(env, eu.casa_id)).filter((u) => !results.some((q) => q.usuario_id === u.id)).map((u) => u.nome);
     return { conta: comVagas(c) };
   }],
 
@@ -186,7 +207,7 @@ export default [
     const desc = texto(corpo.descricao, 'nome da conta', 60), cat = categoria(corpo.categoria, 'casa'), venc = data(corpo.vencimento, 'vencimento');
     const muda = corpo.repetir === 'muda', valor = corpo.valor == null && muda ? null : centavos(corpo.valor);
     const pix = await pixDe(env, eu.casa_id, corpo.pix_id), anexo = await anexoMeu(env, eu, corpo.anexo_id, 1);
-    const pessoas = pessoasDe(corpo.pessoas), m = venc.slice(0, 7);
+    const pessoas = pessoasDoCorpo(corpo), m = venc.slice(0, 7);
     let fixa = null;
     if (corpo.repetir === 'igual' || muda) {
       if (corpo.valores) throw new Erro('Contas que se repetem são divididas em partes iguais. Você pode mudar a divisão em cada mês.');
@@ -212,17 +233,16 @@ export default [
     const c = await acharConta(env, eu.casa_id, id);
     const desc = texto(corpo.descricao, 'nome da conta', 60), cat = categoria(corpo.categoria, 'casa'), venc = data(corpo.vencimento, 'vencimento');
     const valor = corpo.valor == null && c.valor == null ? null : centavos(corpo.valor);
-    const pix = await pixDe(env, eu.casa_id, corpo.pix_id), pessoas = pessoasDe(corpo.pessoas);
+    const pix = await pixDe(env, eu.casa_id, corpo.pix_id), pessoas = pessoasDoCorpo(corpo);
     const anexo = corpo.anexo_id ? await anexoMeu(env, eu, corpo.anexo_id, 1) : c.anexo_id;
     const m = venc.slice(0, 7);
     if (c.fixa_id && m !== c.mes) throw new Erro('Esta conta se repete todo mês. O vencimento precisa ficar no mesmo mês.');
-    const redividir = valor && (valor !== c.valor || pessoas !== c.pessoas || corpo.valores);
-    if (redividir && (await temPago(env, id))) throw new Erro('Alguém já pagou esta conta. Para mudar o valor ou a divisão, desfaça os pagamentos primeiro.');
-    let partes;
-    if (redividir) partes = await dividirConta(env, eu.casa_id, id, valor, pessoas, corpo.valores);
+    if (valor !== c.valor && (await temPago(env, id))) throw new Erro('Alguém já pagou esta conta. Para mudar o valor total, desfaça os pagamentos primeiro.');
+    // Salvar sempre confere a divisão, mesmo sem mudar nada. Quem já pagou não muda.
+    const partes = valor ? await dividirConta(env, eu.casa_id, id, valor, pessoas, corpo.valores) : [];
     await env.DB.prepare('UPDATE contas SET descricao=?, categoria=?, valor=?, vencimento=?, mes=?, pix_id=?, pessoas=?, observacao=?, anexo_id=? WHERE id=?')
       .bind(desc, cat, valor, venc, m, pix, pessoas, texto(corpo.observacao, 'observação', 300, false), anexo, id).run();
-    if (partes) await avisarNova(env, eu, { id, descricao: desc, vencimento: venc }, partes);
+    await avisarNova(env, eu, { id, descricao: desc, vencimento: venc }, partes);
     await registrar(env, eu, `alterou a conta ${desc}${valor && valor !== c.valor ? ' para ' + reais(valor) : ''}`);
   }],
 
@@ -230,6 +250,8 @@ export default [
     const c = await acharConta(env, eu.casa_id, id);
     if (await temPago(env, id)) throw new Erro('Alguém já pagou esta conta. Desfaça os pagamentos antes de excluir.');
     await env.DB.prepare('UPDATE contas SET excluida = 1 WHERE id = ?').bind(id).run();
+    // Era a única conta desta repetição? Então ela para de se repetir (senão voltaria no mês seguinte).
+    if (c.fixa_id) await env.DB.prepare('UPDATE contas_fixas SET ativo = 0 WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM contas WHERE fixa_id = ?1 AND excluida = 0)').bind(c.fixa_id).run();
     await registrar(env, eu, `excluiu a conta ${c.descricao} (${c.mes})`);
   }],
 
@@ -284,6 +306,7 @@ export default [
   // ---------- pagamentos ----------
   // Um Pix só, com a minha parte e as que eu assumi nesta conta.
   ['GET', '/contas/:id/pix', 'logado', async ({ env, eu, id }) => {
+    await conferirDivisao(env, eu.casa_id);
     await passarSobra(env, id, eu.id);
     const { conta, pendente } = await pagamento(env, eu.casa_id, id, eu.id);
     if (!pendente.cotas.length) throw new Erro('Você não tem nada em aberto nesta conta.');

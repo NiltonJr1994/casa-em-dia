@@ -5,12 +5,15 @@ import { irParaMes } from '../nucleo/periodo.js';
 export async function formConta(id) {
   const [m, k, c] = await Promise.all([api('GET', '/moradores'), api('GET', '/chaves'), id ? api('GET', '/contas/' + id).then((r) => r.conta) : null]);
   const gente = m.moradores.filter((u) => u.ativo), x = c || { descricao: '', categoria: 'Luz', vencimento: '', pessoas: 'todos', pix_id: (k.chaves[0] || {}).id, observacao: '', cotas: [] };
-  const dentro = (u) => (x.cotas.length ? x.cotas.some((q) => q.usuario_id === u.id) : x.pessoas === 'todos' || JSON.parse(x.pessoas).includes(u.id));
+  const dentro = (u) => x.pessoas === 'todos' || (x.cotas.length ? x.cotas.some((q) => q.usuario_id === u.id) : JSON.parse(x.pessoas).includes(u.id));
+  // Quem já pagou fica travado: a parte dele não muda.
+  const feitas = x.cotas.filter((q) => q.status !== 'pendente'), paga = (u) => feitas.find((q) => q.usuario_id === u.id);
   // Partes iguais = todas com o mesmo valor, menos no máximo uma, que leva os centavos de sobra. Fora disso, é divisão manual.
-  const vals = x.cotas.map((q) => q.valor), menor = Math.min(...vals), manual = vals.length > 0 && (vals.filter((v) => v > menor).length > 1 || Math.max(...vals) - menor >= vals.length);
+  // (conta "de todos" é sempre automática, e as partes já pagas podem ter outro valor)
+  const vals = x.cotas.filter((q) => q.status === 'pendente').map((q) => q.valor), menor = Math.min(...vals), manual = x.pessoas !== 'todos' && vals.length > 0 && (vals.filter((v) => v > menor).length > 1 || Math.max(...vals) - menor >= x.cotas.length);
   const voltar = id ? 'conta-' + id : 'contas';
   return html`<a class="voltar" href="#${voltar}">${icone('antes')} Voltar</a><div class="topo"><h1>${id ? 'Editar conta' : 'Nova conta da casa'}</h1></div>
-  <form data-f="conta" class="cartao form-cartao"><input type="hidden" name="id" value="${id || ''}">
+  <form data-f="conta" class="cartao form-cartao" data-pagos="${feitas.length}" data-pago="${feitas.reduce((s, q) => s + q.valor, 0)}"><input type="hidden" name="id" value="${id || ''}">
   <div class="grupo"><h2>1. Qual é a conta</h2>
     <label>Nome da conta<input name="descricao" required maxlength="60" value="${x.descricao}" placeholder="Conta de luz"></label>
     <label>Categoria<select name="categoria">${opcoes(estado.eu.categorias.casa, x.categoria)}</select></label>
@@ -20,7 +23,7 @@ export async function formConta(id) {
     <label>Vencimento<input type="date" name="vencimento" required value="${x.vencimento}"><small id="aviso-salario" aria-live="polite"></small></label></div>
   <fieldset class="grupo"><legend class="so-leitor">Como dividir</legend><h2 aria-hidden="true">3. Como dividir</h2>
     <label class="toda">Dividir valor da conta<select name="divisao">${opcoes([['auto', 'Dividir automaticamente entre todos'], ['escolher', 'Escolher quem divide'], ['manual', 'Um valor para cada pessoa']], manual ? 'manual' : x.pessoas === 'todos' ? 'auto' : 'escolher')}</select></label>
-    <div class="gente toda" id="quem-divide">${gente.map((u) => html`<label class="marca"><input type="checkbox" data-u="${u.id}" ${marcado(dentro(u))}>${avatar(u.nome, u.id, 1)} ${u.nome}<input class="parte" data-v="${u.id}" inputmode="numeric" data-moeda autocomplete="off" aria-label="Valor de ${u.nome}" placeholder="0,00" value="${manual ? paraCampo((x.cotas.find((q) => q.usuario_id === u.id) || {}).valor) : ''}" ${manual ? '' : html`hidden`}></label>`)}</div>
+    <div class="gente toda" id="quem-divide">${gente.map((u) => html`<label class="marca"><input type="checkbox" data-u="${u.id}" ${marcado(dentro(u))} ${paga(u) ? html`disabled data-ja="1"` : ''}>${avatar(u.nome, u.id, 1)} ${u.nome}${paga(u) ? ' (já pagou)' : ''}<input class="parte" data-v="${u.id}" inputmode="numeric" data-moeda autocomplete="off" aria-label="Valor de ${u.nome}" placeholder="0,00" value="${manual || paga(u) ? paraCampo((x.cotas.find((q) => q.usuario_id === u.id) || {}).valor) : ''}" ${paga(u) ? html`disabled` : ''} ${manual ? '' : html`hidden`}></label>`)}</div>
     <p id="conta-parte" class="nota toda" aria-live="polite"></p></fieldset>
   <div class="grupo"><h2>4. Recebimento e comprovante</h2>
     <label>Chave Pix que recebe<select name="pix_id">${k.chaves.length ? opcoes(k.chaves.map((p) => [p.id, p.apelido + ' (' + p.titular + ')']), x.pix_id) : html`<option value="">Nenhuma cadastrada</option>`}</select>${k.chaves.length ? '' : html`<small>Cadastre em <a href="#chaves">Chaves Pix</a>. As contas em aberto passam a usar a chave.</small>`}</label>
@@ -36,11 +39,15 @@ export function refazerParte(f) {
   f.querySelectorAll('.parte').forEach((c) => { c.hidden = !man || !n.includes(+c.dataset.v); });
   if (f.repetir) { f.querySelector('#semvalor').hidden = f.repetir.value !== 'muda'; if (man && f.repetir.value) { f.divisao.value = 'auto'; return refazerParte(f); } }
   // Na divisão automática vale o número de pessoas da casa (Mais > Dados da casa), mesmo com gente ainda sem cadastro.
-  const casa = estado.eu.casa, q = tipo === 'auto' ? Math.max(casa.moradores || 0, n.length) : n.length, faltam = q - n.length;
+  // Quem já pagou não muda: o que falta é dividido entre os outros (a mesma conta que o servidor faz).
+  const casa = estado.eu.casa, pagos = +f.dataset.pagos, pago = +f.dataset.pago, devem = n.filter((u) => !f.querySelector(`[data-u="${u}"]`).dataset.ja).length;
+  const q = tipo === 'auto' ? Math.max(Math.max(casa.moradores || 0, n.length) - pagos, devem) : devem, faltam = q - devem, resto = v - pago;
   const gente = (x) => `${x} ${x === 1 ? 'pessoa' : 'pessoas'}`;
-  const auto = tipo === 'auto' ? (faltam ? ` ${faltam === 1 ? 'Falta 1 pessoa se cadastrar: a parte dela fica guardada' : 'Faltam ' + faltam + ' pessoas se cadastrarem: a parte delas fica guardada'} até entrar na casa.` : ' Quem entrar na casa depois passa a dividir também.') : '';
+  const auto = tipo === 'auto' ? (faltam ? ` ${faltam === 1 ? 'Falta 1 pessoa se cadastrar: a parte dela fica guardada' : 'Faltam ' + faltam + ' pessoas se cadastrarem: a parte delas fica guardada'} até entrar na casa.` : ' Quem entrar na casa depois passa a dividir também, mesmo com a conta vencida.') : '';
   if (!v || !n.length) p.textContent = tipo === 'auto' ? `A casa divide entre ${gente(q)}.` + auto : '';
-  else if (man) { const s = n.reduce((t, u) => t + (lerValor(f.querySelector(`[data-v="${u}"]`).value) || 0), 0); p.textContent = s === v ? 'As partes fecham com o total.' : s < v ? `Faltam ${reais(v - s)} para fechar.` : `Passou ${reais(s - v)} do total.`; } else p.textContent = `${gente(q)}, ${reais(Math.floor(v / q))} cada.${v % q ? ` ${v % q === 1 ? 'Sobra 1 centavo, que fica' : 'Sobram ' + (v % q) + ' centavos, que ficam'} com o último a pagar.` : ''}` + auto;
+  else if (man) { const s = n.reduce((t, u) => t + (lerValor(f.querySelector(`[data-v="${u}"]`).value) || 0), 0); p.textContent = s === v ? 'As partes fecham com o total.' : s < v ? `Faltam ${reais(v - s)} para fechar.` : `Passou ${reais(s - v)} do total.`; }
+  else if (pagos && (!q || resto < q)) p.textContent = 'Esta conta já está toda paga. Não há o que dividir.';
+  else p.textContent = (pagos ? `${gente(pagos)} já ${pagos === 1 ? 'pagou' : 'pagaram'} ${reais(pago)}, e isso não muda. O que falta, ${reais(resto)}, fica para ` : '') + `${gente(q)}, ${reais(Math.floor(resto / q))} cada.${resto % q ? ` ${resto % q === 1 ? 'Sobra 1 centavo, que fica' : 'Sobram ' + (resto % q) + ' centavos, que ficam'} com o último a pagar.` : ''}` + auto;
 }
 document.addEventListener('input', async (e) => {
   const f = e.target.form;

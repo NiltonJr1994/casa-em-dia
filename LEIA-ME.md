@@ -1,4 +1,4 @@
-# Casa em Dia (versão 0.6.1)
+# Casa em Dia (versão 0.6.2)
 
 Feito por N. J. Softwares. Contato: contato@njsoftwares.com.br
 
@@ -69,6 +69,14 @@ Sem isso, "Esqueci minha senha" avisa o administrador, que manda o link pelo Wha
 - **Feriados:** só os nacionais, Carnaval e Corpus Christi.
 - **Senhas:** a proteção foi ajustada ao plano grátis da Cloudflare. Ao vender, use o plano pago e aumente `VOLTAS` em `src/seguranca.js`.
 - **Bancos D1:** este projeto usa um banco por ambiente. O plano grátis tem limite por conta, veja quantos você já usa.
+
+## O que entrou na versão 0.6.2
+- **A divisão é conferida toda vez que alguém abre o início, as contas ou o Pix.** Conta "de todos" que não bate com quem mora na casa é acertada na hora, em dia ou vencida.
+- **Editar conta:** salvar sempre refaz a divisão. Dá para incluir ou tirar pessoas mesmo com alguém já pago: quem pagou fica travado e o que falta é dividido entre os outros. O valor total só muda se ninguém pagou.
+- Conta só de algumas pessoas mostra "Fora desta conta", com atalho para incluir.
+- Acertos de cálculo: pagamento devolvido volta a dividir por igual; os lembretes usam o valor já conferido; trocar de "um valor para cada" para partes iguais funciona com as mesmas pessoas.
+- **Contas que se repetem:** não aparecem mais em mês anterior ao da primeira conta, e excluir a única conta lançada para a repetição.
+- Banco: migração `0008_acertos_das_contas_mensais.sql`.
 
 ## O que entrou na versão 0.6.1
 - **Quem entra na casa divide todas as contas "de todos"**, inclusive as antigas e as atrasadas. Antes, conta vencida ou com alguém já pago ficava de fora.

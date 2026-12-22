@@ -1,9 +1,9 @@
 // Teste automático. Usa um banco separado, sem tocar nos seus dados.  Rodar: npm run teste
 import { spawn, execSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
-import { diaUtil, feriados, dataNoMes, hoje, somarDias } from '../src/datas.js';
+import { diaUtil, feriados, dataNoMes, hoje, somarDias, somarMeses } from '../src/datas.js';
 import { gerarPix, crc16, normalizarChave } from '../src/pix.js';
-import { dividir } from '../src/rotas/contas.js';
+import { partesIguais } from '../src/rotas/contas.js';
 
 let ok = 0, ruins = 0;
 const certo = (nome, c) => { if (c) ok++; else { ruins++; console.log('  FALHOU:', nome); } };
@@ -25,7 +25,16 @@ certo('CPF errado é recusado', lanca(() => normalizarChave('cpf', '123.456.789-
 certo('CPF certo passa', normalizarChave('cpf', '529.982.247-25') === '52998224725');
 certo('telefone vira +55', normalizarChave('telefone', '(22) 99999-0000') === '+5522999990000');
 // Divisão
-for (const v of [10000, 100, 7, 33333]) certo('soma da divisão ' + v, dividir(v, [1, 2, 3, 4, 5, 6], 4).reduce((s, p) => s + p.valor, 0) === v);
+const g6 = [1, 2, 3, 4, 5, 6].map((id) => ({ id, paga_por: null })), cota = (usuario_id, valor, status = 'pendente', pagador_id = usuario_id) => ({ usuario_id, pagador_id, valor, status });
+const vals = (l) => l && l.map((p) => p.valor).join();
+for (const v of [10000, 100, 7, 33333]) certo('soma da divisão ' + v, partesIguais(v, [], g6, g6, 6).reduce((s, p) => s + p.valor, 0) === v);
+const g3 = g6.slice(0, 3);
+certo('caso da casa: 488,81 em 2 partes passa a 3', vals(partesIguais(48881, [cota(1, 24440), cota(2, 24441)], g3, g3, 3)) === '16293,16293,16295');
+certo('dividida certo: não regrava', partesIguais(48881, [cota(1, 16295), cota(2, 16293), cota(3, 16293)], g3, g3, 3) === null);
+certo('com a sobra no fim e pagamentos no meio, não muda', partesIguais(10000, [cota(1, 1666, 'pago'), cota(2, 1666, 'pago'), cota(3, 1666, 'pago'), cota(4, 1666, 'pago'), cota(5, 1666), cota(6, 1670)], g6, g6, 6) === null);
+certo('pagamento devolvido volta a dividir por igual', vals(partesIguais(48881, [cota(1, 24440), cota(2, 12220), cota(3, 12221)], g3, g3, 3)) === '16293,16293,16295');
+certo('toda paga: nada a dividir', partesIguais(10000, [cota(1, 5000, 'pago'), cota(2, 5000, 'pago')], g3, g3, 3) === null);
+certo('mantém quem assumiu a parte', partesIguais(9000, [cota(1, 4500), cota(2, 4500, 'pendente', 1)], g3, g3, 3)[1].pagador === 1);
 
 const pasta = 'testes/.banco';
 rmSync(pasta, { recursive: true, force: true });
@@ -320,6 +329,43 @@ try {
   certo('salvar os dados da casa de novo não muda nada', (await adm('PUT', '/casa', { nome: 'Casa', moradores: 0 })).refeitas === 0);
   await adm('PUT', `/moradores/${idNic}`, { nome: 'Nicole', email: 'nicole@x.com', papel: 'morador', recebe_tipo: 'util', recebe_dia: 5, ativo: 0 });
   certo('quem sai da casa deixa de dividir', (await cotasDe(velha.id)).length === nG && (await cotasDe(velha.id)).reduce((t, q) => t + q.valor, 0) === totV);
+  // editar: incluir quem entrou depois
+  const nova = { descricao: 'Só dois', categoria: 'Outros', vencimento: somarDias(h, -4), pix_id: k.id };
+  const idTi = idTito, idAd = eu0.id, vv = (l) => l.map((q) => q.valor).sort((a, b) => a - b).join();
+  const dois = await adm('POST', '/contas', { ...nova, valor: 9000, pessoas: [idAna, idAd] });
+  certo('a conta mostra quem ficou de fora', (await adm('GET', '/contas/' + dois.id)).conta.fora.includes('Tito'));
+  certo('editar inclui a pessoa em conta vencida', (await adm('PUT', '/contas/' + dois.id, { ...nova, valor: 9000, pessoas: [idAna, idAd, idTi] })).s === 200 && vv(await cotasDe(dois.id)) === '3000,3000,3000');
+  await ana('POST', `/contas/${dois.id}/informar`, { data: h });
+  certo('não tira da divisão quem já pagou', (await adm('PUT', '/contas/' + dois.id, { ...nova, valor: 9000, pessoas: [idAd, idTi] })).s === 400);
+  certo('não muda o valor total com alguém pago', (await adm('PUT', '/contas/' + dois.id, { ...nova, valor: 9500, pessoas: [idAna, idAd, idTi] })).s === 400);
+  certo('tira quem não pagou e refaz o resto', (await adm('PUT', '/contas/' + dois.id, { ...nova, valor: 9000, pessoas: [idAna, idAd] })).s === 200 && vv(await cotasDe(dois.id)) === '3000,6000');
+  certo('inclui de novo, com alguém já pago', (await adm('PUT', '/contas/' + dois.id, { ...nova, valor: 9000, pessoas: [idAna, idAd, idTi] })).s === 200 && vv(await cotasDe(dois.id)) === '3000,3000,3000');
+  certo('valores à mão não mudam a parte paga', (await adm('PUT', '/contas/' + dois.id, { ...nova, valor: 9000, valores: [{ id: idAna, valor: 2000 }, { id: idAd, valor: 7000 }] })).s === 400);
+  certo('valores à mão para o resto', (await adm('PUT', '/contas/' + dois.id, { ...nova, valor: 9000, valores: [{ id: idAna, valor: 3000 }, { id: idAd, valor: 1000 }, { id: idTi, valor: 5000 }] })).s === 200 && vv(await cotasDe(dois.id)) === '1000,3000,5000');
+  certo('de valores à mão para partes iguais, com as mesmas pessoas', (await adm('PUT', '/contas/' + dois.id, { ...nova, valor: 9000, pessoas: [idAna, idAd, idTi] })).s === 200 && vv(await cotasDe(dois.id)) === '3000,3000,3000');
+  certo('de escolhidos para todos da casa', (await adm('PUT', '/contas/' + dois.id, { ...nova, valor: 9000, pessoas: 'todos' })).s === 200 && (await adm('GET', '/contas/' + dois.id)).conta.pessoas === 'todos' && (await cotasDe(dois.id)).length === nG && (await cotasDe(dois.id)).reduce((t, q) => t + q.valor, 0) === 9000);
+  // conta mensal que começa no mês que vem não cria cobrança neste mês; e excluir a única para a repetição
+  const mQ = somarMeses(m, 1), mensal = await adm('POST', '/contas', { descricao: 'Mensal futura', categoria: 'Luz', valor: 6000, vencimento: mQ + '-13', repetir: 'muda' });
+  await cron(11); await new Promise((r) => setTimeout(r, 1200));
+  certo('conta mensal não aparece antes do primeiro mês', !(await adm('GET', `/contas?${per}`)).contas.some((c) => c.descricao === 'Mensal futura'));
+  await adm('DELETE', '/contas/' + mensal.id);
+  certo('excluir a única conta para a repetição', !(await adm('GET', '/fixas')).fixas.some((f) => f.descricao === 'Mensal futura'));
+  // o caso real: a pessoa já estava na casa e a conta vencida ficou dividida sem ela. Tem que acertar só de abrir.
+  const errar = `UPDATE cotas SET valor = 0 WHERE conta_id = ${velha.id}; DELETE FROM cotas WHERE conta_id = ${velha.id} AND usuario_id = ${idTi}; UPDATE cotas SET valor = ${totV} / ${nG - 1} WHERE conta_id = ${velha.id}; UPDATE cotas SET valor = valor + ${totV % (nG - 1)} WHERE conta_id = ${velha.id} AND usuario_id = ${idAna};
+    INSERT INTO contas_fixas (id, casa_id, descricao, categoria, dia) SELECT 900, casa_id, 'Fantasma', 'Luz', 13 FROM usuarios WHERE id = ${idAna}; INSERT INTO contas_fixas (id, casa_id, descricao, categoria, dia) SELECT 901, casa_id, 'Órfã', 'Luz', 13 FROM usuarios WHERE id = ${idAna};
+    INSERT INTO contas (id, casa_id, fixa_id, descricao, categoria, valor, vencimento, mes, pessoas, criado_em) SELECT 900, casa_id, 900, 'Fantasma', 'Luz', 6000, '${mQ}-13', '${mQ}', 'todos', 'x' FROM usuarios WHERE id = ${idAna};
+    INSERT INTO contas (id, casa_id, fixa_id, descricao, categoria, valor, vencimento, mes, pessoas, criado_em) SELECT 901, casa_id, 900, 'Fantasma', 'Luz', NULL, '${m}-13', '${m}', 'todos', 'x' FROM usuarios WHERE id = ${idAna};`;
+  await desligar(srv);
+  const d1 = (sql) => execSync(`npx wrangler d1 execute casa-em-dia --local --persist-to ${pasta} --command "${sql.replace(/\s+/g, ' ')}"`, { stdio: 'ignore', env: { ...process.env, CI: '1' } });
+  d1(errar);
+  execSync(`npx wrangler d1 execute casa-em-dia --local --persist-to ${pasta} --file migrations/0008_acertos_das_contas_mensais.sql`, { stdio: 'ignore', env: { ...process.env, CI: '1' } });
+  srv = await ligar(true);
+  const naLista = (await ana('GET', '/painel')).devendo;
+  const certaV = await cotasDe(velha.id);
+  certo('abrir o início acerta a conta vencida sem mais nada', naLista.length > 0 && certaV.length === nG && certaV.some((q) => q.usuario_id === idTi) && certaV.reduce((t, q) => t + q.valor, 0) === totV && Math.max(...certaV.map((q) => q.valor)) - Math.min(...certaV.map((q) => q.valor)) < nG);
+  const doMes = (await adm('GET', `/contas?ini=${m}-01&fim=${mQ}-28`)).contas.filter((c) => c.descricao === 'Fantasma');
+  certo('a migração tira só a cobrança fantasma', doMes.length === 1 && doMes[0].id === 900 && doMes[0].cotas.length === nG);
+  certo('e para a repetição sem conta', !(await adm('GET', '/fixas')).fixas.some((f) => f.id === 901) && (await adm('GET', '/fixas')).fixas.some((f) => f.id === 900));
   // 2ª parte: com os limites ligados, a 11ª tentativa de entrar no mesmo minuto é barrada
   await desligar(srv); srv = await ligar(false);
   let barrou = 0, passou = 0;
