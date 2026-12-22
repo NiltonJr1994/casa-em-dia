@@ -296,6 +296,30 @@ try {
   const cheia = await adm('POST', '/contas', { descricao: 'Cheia', categoria: 'Outros', valor: 10000, vencimento: h });
   const cc = (await adm('GET', '/contas/' + cheia.id)).conta;
   certo('casa completa fecha o total', cc.vagas === 0 && cc.cotas.reduce((s, q) => s + q.valor, 0) === cc.valor);
+  // quem entra na casa passa a dividir TODAS as contas de todos: antigas, vencidas e com alguém já pago
+  await adm('PUT', '/casa', { nome: 'Casa', moradores: 0 });
+  const nG = (await adm('GET', '/eu')).casa.cadastrados, cotasDe = async (id) => (await adm('GET', '/contas/' + id)).conta.cotas;
+  const velha = await adm('POST', '/contas', { descricao: 'Luz vencida', categoria: 'Luz', valor: 48881, vencimento: somarDias(h, -9), pix_id: k.id });
+  const comPago = await adm('POST', '/contas', { descricao: 'Com pagamento', categoria: 'Outros', valor: 60000, vencimento: somarDias(h, -2), pix_id: k.id });
+  const totV = (await adm('GET', '/contas/' + velha.id)).conta.valor, totP = (await adm('GET', '/contas/' + comPago.id)).conta.valor;
+  await ana('POST', `/contas/${comPago.id}/informar`, { data: h });
+  const pagoAna = (await cotasDe(comPago.id)).find((q) => q.usuario_id === idAna).valor;
+  const manuais = (await adm('GET', `/contas?${per}`)).contas.find((c) => c.descricao === 'Mercado'), manAntes = JSON.stringify(manuais.cotas.map((q) => [q.usuario_id, q.valor]));
+  const nic = pessoa();
+  await nic('POST', '/pedir-acesso', { nome: 'Nicole', email: 'nicole@x.com', senha: 'senhadanicole1', codigo: (await adm('GET', '/eu')).casa.codigo });
+  const idNic = (await adm('GET', '/moradores')).moradores.find((u) => u.nome === 'Nicole').id;
+  certo('antes de aprovar, a conta vencida não inclui a pessoa', (await cotasDe(velha.id)).length === nG);
+  await adm('POST', `/moradores/${idNic}/aprovar`);
+  const cvN = await cotasDe(velha.id);
+  certo('aprovada: entra na conta vencida, dividida de novo entre todos', cvN.length === nG + 1 && cvN.some((q) => q.usuario_id === idNic) && cvN.reduce((t, q) => t + q.valor, 0) === totV && cvN.every((q) => Math.abs(q.valor - Math.floor(totV / (nG + 1))) <= nG));
+  const cpN = await cotasDe(comPago.id), abertasN = cpN.filter((q) => q.status === 'pendente');
+  certo('conta com alguém já pago: quem pagou não muda', cpN.find((q) => q.usuario_id === idAna).valor === pagoAna && cpN.find((q) => q.usuario_id === idAna).status !== 'pendente');
+  certo('e o que falta é dividido entre os outros, com a pessoa nova', abertasN.length === nG && abertasN.some((q) => q.usuario_id === idNic) && cpN.reduce((t, q) => t + q.valor, 0) === totP && abertasN.every((q) => Math.abs(q.valor - Math.floor((totP - pagoAna) / nG)) <= nG));
+  certo('o Pix da pessoa nova sai com a parte dela', (await nic('POST', '/entrar', { login: 'nicole@x.com', senha: 'senhadanicole1' })).s === 200 && Math.abs((await nic('GET', `/contas/${velha.id}/pix`)).valor - Math.floor(totV / (nG + 1))) <= nG);
+  certo('conta com valores escolhidos à mão não muda', JSON.stringify((await adm('GET', '/contas/' + manuais.id)).conta.cotas.map((q) => [q.usuario_id, q.valor])) === manAntes);
+  certo('salvar os dados da casa de novo não muda nada', (await adm('PUT', '/casa', { nome: 'Casa', moradores: 0 })).refeitas === 0);
+  await adm('PUT', `/moradores/${idNic}`, { nome: 'Nicole', email: 'nicole@x.com', papel: 'morador', recebe_tipo: 'util', recebe_dia: 5, ativo: 0 });
+  certo('quem sai da casa deixa de dividir', (await cotasDe(velha.id)).length === nG && (await cotasDe(velha.id)).reduce((t, q) => t + q.valor, 0) === totV);
   // 2ª parte: com os limites ligados, a 11ª tentativa de entrar no mesmo minuto é barrada
   await desligar(srv); srv = await ligar(false);
   let barrou = 0, passou = 0;

@@ -35,39 +35,50 @@ async function passarSobra(env, contaId, pagadorId) {
 
 // Contas com divisão automática (pessoas = 'todos') acompanham quem mora na casa: quando alguém entra ou sai,
 // são divididas de novo. Só as que ainda não venceram e em que ninguém pagou, para não mexer em valor já pago.
-// "vencidas" = true quando o administrador muda o número de pessoas da casa: aí as vencidas também são refeitas.
-export async function redividirAutomaticas(env, casaId, vencidas = false) {
-  const { results } = await env.DB.prepare(`SELECT id, valor FROM contas c WHERE casa_id = ? AND pessoas = 'todos' AND excluida = 0 AND valor IS NOT NULL AND vencimento >= ?
-    AND NOT EXISTS (SELECT 1 FROM cotas q WHERE q.conta_id = c.id AND q.status <> 'pendente')`).bind(casaId, vencidas ? '0000-00-00' : hoje()).all();
-  for (const c of results) await dividirConta(env, casaId, c.id, c.valor, 'todos');
-  await ocuparVagas(env, casaId, results.map((c) => c.id));
-  return results.length;
+// Refaz a divisão de TODAS as contas "de todos" da casa, novas ou antigas, em dia ou atrasadas.
+// Chamada quando alguém entra ou sai, quando muda o número de pessoas da casa e uma vez por dia.
+// Devolve quantas contas mudaram.
+export async function redividirAutomaticas(env, casaId) {
+  const { results } = await env.DB.prepare("SELECT id, valor FROM contas WHERE casa_id = ? AND pessoas = 'todos' AND excluida = 0 AND valor IS NOT NULL").bind(casaId).all();
+  if (!results.length) return 0;
+  const gente = await ativos(env, casaId), n = await tamanhoDaCasa(env, casaId, gente.length);
+  let mudaram = 0;
+  for (const c of results) if (await redividirConta(env, c, gente, n)) mudaram++;
+  return mudaram;
+}
+
+// Uma conta: quem já pagou (ou avisou que pagou) fica como está; o que falta é dividido em partes iguais
+// entre todos os outros da casa, inclusive quem acabou de entrar.
+async function redividirConta(env, c, gente, n) {
+  const cotas = (await env.DB.prepare('SELECT usuario_id, pagador_id, valor, status FROM cotas WHERE conta_id = ? ORDER BY id').bind(c.id).all()).results;
+  const feitas = cotas.filter((q) => q.status !== 'pendente'), abertas = cotas.filter((q) => q.status === 'pendente');
+  if (cotas.length && !abertas.length && feitas.length >= n) return false;                 // todos já pagaram
+  // Conta com um valor diferente para cada pessoa (divisão feita à mão): não mexe.
+  if (abertas.length > 1 && Math.max(...abertas.map((q) => q.valor)) - Math.min(...abertas.map((q) => q.valor)) >= Math.max(n, abertas.length)) return false;
+  const devem = gente.filter((u) => !feitas.some((q) => q.usuario_id === u.id));
+  const lugares = Math.max(n - feitas.length, devem.length), falta = c.valor - feitas.reduce((s, q) => s + q.valor, 0);
+  if (!devem.length || falta < lugares) return false;
+  const base = Math.floor(falta / lugares), sobra = falta % lugares, completa = devem.length === lugares;
+  const novas = devem.map((u, i) => {
+    const antiga = abertas.find((q) => q.usuario_id === u.id);
+    // mantém quem assumiu a parte de quem, se essa pessoa ainda estiver na casa
+    const pagador = antiga && gente.some((g) => g.id === antiga.pagador_id) ? antiga.pagador_id : gente.some((g) => g.id === u.paga_por) ? u.paga_por : u.id;
+    return { usuario: u.id, pagador, valor: base + (completa && i === devem.length - 1 ? sobra : 0) };
+  });
+  // Já está certo? Então não grava nada (a sobra de centavos pode estar com qualquer um dos que faltam pagar).
+  const soma = (l) => l.reduce((s, q) => s + q.valor, 0);
+  if (abertas.length === novas.length && soma(abertas) === soma(novas) && novas.every((q) => { const a = abertas.find((x) => x.usuario_id === q.usuario); return a && a.pagador_id === q.pagador && Math.abs(a.valor - base) <= sobra; })) return false;
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM cotas WHERE conta_id = ? AND status = 'pendente'").bind(c.id),
+    ...novas.map((q) => env.DB.prepare('INSERT INTO cotas (conta_id, usuario_id, pagador_id, valor) VALUES (?,?,?,?)').bind(c.id, q.usuario, q.pagador, q.valor)),
+  ]);
+  return true;
 }
 
 // Quantas pessoas dividem as contas: o número que o administrador informou ou, se for maior, quem já está cadastrado.
 export async function tamanhoDaCasa(env, casaId, cadastrados) {
   const c = await env.DB.prepare('SELECT moradores FROM casas WHERE id = ?').bind(casaId).first();
   return Math.max((c && c.moradores) || 0, cadastrados);
-}
-
-// Contas que ficaram com parte "sem dono" (a casa tem mais gente do que cadastros): quem entra agora recebe a sua parte,
-// do mesmo valor das outras. Vale também para conta vencida ou com alguém já pago, porque o valor dos outros não muda.
-async function ocuparVagas(env, casaId, feitas) {
-  const gente = await ativos(env, casaId), n = await tamanhoDaCasa(env, casaId, gente.length);
-  const { results } = await env.DB.prepare("SELECT id, valor FROM contas WHERE casa_id = ? AND pessoas = 'todos' AND excluida = 0 AND valor IS NOT NULL AND quitada_em IS NULL").bind(casaId).all();
-  for (const c of results) {
-    if (feitas.includes(c.id)) continue;
-    const cotas = (await env.DB.prepare('SELECT usuario_id, valor FROM cotas WHERE conta_id = ?').bind(c.id).all()).results;
-    const base = Math.floor(c.valor / n);
-    if (!cotas.length || cotas.length >= n || cotas.some((q) => q.valor !== base)) continue; // não foi dividida por este número de pessoas
-    let tem = cotas.length;
-    for (const u of gente) {
-      if (tem >= n || cotas.some((q) => q.usuario_id === u.id)) continue;
-      tem++;
-      const pagador = gente.some((g) => g.id === u.paga_por) ? u.paga_por : u.id;
-      await env.DB.prepare('INSERT INTO cotas (conta_id, usuario_id, pagador_id, valor) VALUES (?,?,?,?)').bind(c.id, u.id, pagador, base + (tem === n ? c.valor % n : 0)).run();
-    }
-  }
 }
 
 // Parte da conta que ainda não tem dono, porque falta gente da casa se cadastrar.

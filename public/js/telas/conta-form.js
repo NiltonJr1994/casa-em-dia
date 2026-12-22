@@ -38,7 +38,7 @@ export function refazerParte(f) {
   // Na divisão automática vale o número de pessoas da casa (Mais > Dados da casa), mesmo com gente ainda sem cadastro.
   const casa = estado.eu.casa, q = tipo === 'auto' ? Math.max(casa.moradores || 0, n.length) : n.length, faltam = q - n.length;
   const gente = (x) => `${x} ${x === 1 ? 'pessoa' : 'pessoas'}`;
-  const auto = tipo === 'auto' ? (faltam ? ` ${faltam === 1 ? 'Falta 1 pessoa se cadastrar: a parte dela fica guardada' : 'Faltam ' + faltam + ' pessoas se cadastrarem: a parte delas fica guardada'} até entrar na casa.` : ' Quem entrar na casa depois passa a dividir também, enquanto ninguém tiver pago e a conta não tiver vencido.') : '';
+  const auto = tipo === 'auto' ? (faltam ? ` ${faltam === 1 ? 'Falta 1 pessoa se cadastrar: a parte dela fica guardada' : 'Faltam ' + faltam + ' pessoas se cadastrarem: a parte delas fica guardada'} até entrar na casa.` : ' Quem entrar na casa depois passa a dividir também.') : '';
   if (!v || !n.length) p.textContent = tipo === 'auto' ? `A casa divide entre ${gente(q)}.` + auto : '';
   else if (man) { const s = n.reduce((t, u) => t + (lerValor(f.querySelector(`[data-v="${u}"]`).value) || 0), 0); p.textContent = s === v ? 'As partes fecham com o total.' : s < v ? `Faltam ${reais(v - s)} para fechar.` : `Passou ${reais(s - v)} do total.`; } else p.textContent = `${gente(q)}, ${reais(Math.floor(v / q))} cada.${v % q ? ` ${v % q === 1 ? 'Sobra 1 centavo, que fica' : 'Sobram ' + (v % q) + ' centavos, que ficam'} com o último a pagar.` : ''}` + auto;
 }

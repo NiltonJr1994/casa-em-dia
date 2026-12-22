@@ -3,7 +3,7 @@
 import { hoje, somarDias, somarMeses, diasEntre, dataNoMes, diaDeReceber, br } from './datas.js';
 import { avisar, avisarAdmins } from './avisos.js';
 import { agora, reais } from './util.js';
-import { dividirConta } from './rotas/contas.js';
+import { dividirConta, redividirAutomaticas } from './rotas/contas.js';
 import { lembretesDe } from './fotos.js';
 
 async function criarFixas(env, casaId, m) {
@@ -34,6 +34,8 @@ export async function rotinaDaCasa(env, casa, periodo = 'dia') {
   const { results } = await env.DB.prepare(`SELECT SUM(q.valor) AS valor, c.descricao, c.vencimento, u.id, u.recebe_tipo, u.recebe_dia FROM cotas q
     JOIN contas c ON c.id = q.conta_id JOIN usuarios u ON u.id = q.pagador_id
     WHERE c.casa_id = ? AND c.excluida = 0 AND q.status = 'pendente' AND u.ativo = 1 GROUP BY c.id, u.id ORDER BY c.vencimento`).bind(casa.id).all();
+  // Confere uma vez por dia se todas as contas "de todos" estão divididas entre todos da casa.
+  await redividirAutomaticas(env, casa.id);
   const porPessoa = new Map(), regra = lembretesDe(casa);
   for (const q of results) porPessoa.set(q.id, [...(porPessoa.get(q.id) || []), q]);
   for (const [id, cotas] of porPessoa) {

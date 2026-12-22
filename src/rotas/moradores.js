@@ -135,8 +135,10 @@ export default [
     const antes = await env.DB.prepare('SELECT moradores FROM casas WHERE id = ?').bind(eu.casa_id).first();
     await env.DB.prepare('UPDATE casas SET nome = ?, sabado_util = ?, moradores = ? WHERE id = ?').bind(texto(corpo.nome, 'nome da casa', 60), corpo.sabado_util ? 1 : 0, n, eu.casa_id).run();
     // Mudou o número de pessoas: refaz a divisão das contas automáticas em que ninguém pagou ainda.
-    if (antes.moradores !== n) { const feitas = await redividirAutomaticas(env, eu.casa_id, true); await registrar(env, eu, `definiu que ${n || 'só quem tem cadastro'} ${n ? 'pessoas dividem' : 'divide'} as contas`); return { refeitas: feitas }; }
-    return { refeitas: 0 };
+    // Refaz a divisão de todas as contas "de todos" (o número de pessoas pode ter mudado).
+    const refeitas = await redividirAutomaticas(env, eu.casa_id);
+    if (antes.moradores !== n) await registrar(env, eu, `definiu que ${n || 'só quem tem cadastro'} ${n ? 'pessoas dividem' : 'divide'} as contas`);
+    return { refeitas };
   }],
 
   // Quando e com que frequência os moradores são lembrados de pagar. Só o administrador muda.
