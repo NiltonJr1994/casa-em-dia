@@ -1,5 +1,5 @@
 // Funciona "por trás" do app: guarda as telas para abrir rápido e recebe as notificações.
-const VERSAO = 'casa-6';
+const VERSAO = 'casa-7';
 const TELAS = ['/', '/css/base.css', '/css/layout.css', '/css/componentes.css', '/fontes/figtree.woff2', '/js/app.js', '/js/libs/qrcode.js',
   ...['base', 'periodo', 'emoji', 'alarme', 'pagamento'].map((n) => '/js/nucleo/' + n + '.js'),
   ...['entrar', 'inicio', 'contas', 'conta-form', 'gastos', 'relatorio', 'chat', 'mais', 'admin'].map((n) => '/js/telas/' + n + '.js'),
@@ -25,7 +25,7 @@ self.addEventListener('push', (e) => e.waitUntil((async () => {
     if (r.ok) a = (await r.json()).avisos.find((x) => !x.lido) || a;
   } catch (x) { /* sem internet: mostra o texto padrão */ }
   await self.registration.showNotification(a.titulo, {
-    body: a.texto, icon: '/icones/icone-192.png', badge: '/icones/icone-192.png', tag: 'aviso-' + a.id, renotify: true,
+    body: a.texto, icon: '/icones/icone-192.png', badge: '/icones/icone-192.png', tag: a.link === 'chat' ? 'chat' : 'aviso-' + a.id, renotify: true, // as mensagens do chat ocupam uma notificação só
     requireInteraction: !!a.alarme, silent: false, vibrate: [400, 150, 400, 150, 800], data: a.link,
   });
   (await self.clients.matchAll({ type: 'window' })).forEach((c) => c.postMessage('aviso'));

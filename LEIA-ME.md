@@ -74,7 +74,9 @@ Sem isso, "Esqueci minha senha" avisa o administrador, que manda o link pelo Wha
 - **Quantas pessoas dividem as contas** (Mais > Dados da casa): informe o total de pessoas da casa, mesmo que nem todas tenham cadastro. A divisão automática passa a usar esse número, então o Pix de cada um já sai com a parte certa. A parte de quem falta aparece na conta como "Faltam N pessoas se cadastrarem" e vai para a pessoa quando ela entrar, sem mudar o valor dos outros.
 - Ao mudar esse número, as contas automáticas em que ninguém pagou são divididas de novo, inclusive as vencidas.
 - Em branco (ou zero), continua dividindo só entre quem tem cadastro.
-- Banco: migração `0006_tamanho_da_casa.sql`.
+- **Chat cabe inteiro na tela:** a tela do chat ocupa exatamente a altura visível (barra de cima, conversa, campo de mensagem e menu), em qualquer aparelho, com o celular deitado, com letras grandes ou com o teclado aberto.
+- **Notificação a cada mensagem do chat:** quem está com o app fechado recebe uma notificação por mensagem (antes era no máximo uma a cada 10 minutos). Quem está com o chat aberto não é notificado. As mensagens ocupam uma notificação só no celular, sempre com a última.
+- Banco: migrações `0006_tamanho_da_casa.sql` e `0007_chat_visto.sql`.
 
 ## O que entrou na versão 0.5
 - **Foto de perfil:** dá para escolher uma foto ao criar o acesso (pedido de acesso, link de convite, link de primeira senha e criação da casa) e trocar ou remover em Mais > Meu perfil. Ela aparece ao lado do nome para todos da casa; sem foto, ficam as iniciais. O app corta e reduz a foto antes de enviar (cerca de 10 KB).

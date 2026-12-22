@@ -37,7 +37,7 @@ async function mostrar() {
   if (minha !== vez) return; // a pessoa já foi para outra tela
   if (h !== anterior) fechar();
   const numero = (n, classe) => html`<i class="${classe}" ${n ? '' : html`hidden`}>${n}</i>`;
-  app.innerHTML = html`<div class="casca"><header class="cima"><button class="so so-pc" data-a="menu" aria-label="Recolher ou mostrar o menu">${icone('menu')}</button><a href="#inicio" class="marca-app"><img src="icones/icone.svg" alt="" width="32" height="32"> ${estado.eu.casa.nome}</a><a class="sino" href="#avisos" aria-label="Avisos">${icone('sino')}${numero(estado.naoLidos, '')}</a></header>
+  app.innerHTML = html`<div class="casca ${t[2] === 'chat' ? 'com-chat' : ''}"><header class="cima"><button class="so so-pc" data-a="menu" aria-label="Recolher ou mostrar o menu">${icone('menu')}</button><a href="#inicio" class="marca-app"><img src="icones/icone.svg" alt="" width="32" height="32"> ${estado.eu.casa.nome}</a><a class="sino" href="#avisos" aria-label="Avisos">${icone('sino')}${numero(estado.naoLidos, '')}</a></header>
     <nav class="menu" aria-label="Menu">${MENU.map((i) => html`<a href="#${i[0]}" class="${i[0] === t[2] ? 'aqui' : ''} ${i[2] || ''}" title="${i[1]}" ${i[0] === t[2] ? html`aria-current="page"` : ''}>${icone(i[0])}<span>${i[1]}</span>${i[0] === 'chat' ? numero(estado.chat, 'n-chat') : ''}</a>`)}</nav>
     <main class="${t[2] === 'chat' ? 'tela-chat' : ''}"><div class="pagina">${miolo}</div></main></div>`;
   const fc = document.querySelector('form[data-f=conta]'); if (fc) refazerParte(fc);
@@ -55,6 +55,10 @@ export async function comecar() {
   }
   await mostrar(); novidades();
 }
+// Altura visível da tela (muda com a barra do navegador e com o teclado). O chat usa para caber inteiro.
+const medirTela = () => { const v = window.visualViewport; document.documentElement.style.setProperty('--alto', Math.round(v ? v.height : window.innerHeight) + 'px'); };
+medirTela(); window.addEventListener('resize', medirTela); window.addEventListener('orientationchange', medirTela);
+if (window.visualViewport) window.visualViewport.addEventListener('resize', medirTela);
 window.addEventListener('hashchange', mostrar);
 document.addEventListener('visibilitychange', novidades);
 setInterval(novidades, 30000);

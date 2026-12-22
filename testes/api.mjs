@@ -214,6 +214,15 @@ try {
   certo('chat: pagamento que não existe', (await ana('POST', '/chat', { texto: 'x', cita_conta_id: 999, cita_pagador_id: idAna })).s === 400);
   certo('chat: outro morador não apaga', (await bia('DELETE', '/chat/' + m1.id)).s === 403);
   certo('chat: quem escreveu apaga', (await ana('DELETE', '/chat/' + m1.id)).s === 200 && (await bia('GET', '/chat')).mensagens.find((x) => x.id === m1.id).texto === '');
+  // notificação a cada mensagem, menos para quem está com o chat aberto
+  const doChat = async (p) => (await p('GET', '/avisos')).avisos.filter((x) => x.link === 'chat' && !x.lido);
+  await bia('GET', '/chat'); await ana('POST', '/chat', { texto: 'Primeira' }); await new Promise((r) => setTimeout(r, 400));
+  certo('chat: quem está com o chat aberto não é notificado', (await doChat(bia)).length === 0);
+  const a1 = await doChat(adm);
+  certo('chat: quem está fora recebe o aviso da mensagem', a1.length === 1 && a1[0].texto === 'Primeira' && a1[0].titulo === 'Ana no chat da casa');
+  await ana('POST', '/chat', { texto: 'Segunda' }); await new Promise((r) => setTimeout(r, 400));
+  const a2 = await doChat(adm), todosAv = (await adm('GET', '/avisos')).avisos;
+  certo('chat: cada mensagem nova gera aviso novo, sem acumular', a2.length === 1 && a2[0].texto === 'Segunda' && a2[0].id > a1[0].id && todosAv[0].id === a2[0].id);
   certo('chat: pagamentos para citar', (await ana('GET', '/chat/pagamentos')).pagamentos.length === 0);
   // gastos privados
   const g = await ana('POST', '/gastos', { ambito: 'pessoal', descricao: 'Consulta', categoria: 'Saúde', valor: 20000, data: h, pago: 1, ir: 1, repetir: 1 });

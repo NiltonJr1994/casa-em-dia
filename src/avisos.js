@@ -53,6 +53,17 @@ export async function avisar(env, usuarioId, { titulo, texto, link = 'inicio', a
   return { novo: true, aparelhos: env.demo ? 0 : await enviarPush(env, usuarioId) };
 }
 
+// Mensagem do chat: toda mensagem gera notificação, como nos apps de conversa.
+// Fica um aviso só por pessoa (sempre o da última mensagem), para não encher a lista de avisos.
+export async function avisarChat(env, usuarioId, titulo, texto) {
+  const chave = 'chat:' + usuarioId;
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM avisos WHERE chave = ?').bind(chave),
+    env.DB.prepare("INSERT INTO avisos (usuario_id, chave, alarme, titulo, texto, link, criado_em) VALUES (?,?,0,?,?,'chat',?)").bind(usuarioId, chave, titulo, texto, agora()),
+  ]);
+  return env.demo ? 0 : enviarPush(env, usuarioId);
+}
+
 export async function avisarAdmins(env, casaId, aviso, menos = 0) {
   const { results } = await env.DB.prepare("SELECT id FROM usuarios WHERE casa_id = ? AND papel = 'admin' AND ativo = 1 AND id <> ?").bind(casaId, menos).all();
   for (const a of results) await avisar(env, a.id, { ...aviso, chave: aviso.chave ? aviso.chave + ':' + a.id : null });

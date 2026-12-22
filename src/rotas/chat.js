@@ -1,7 +1,7 @@
 // Chat da casa. As telas perguntam por novidades a cada poucos segundos.
 // Uma mensagem pode citar um pagamento (conta + quem pagou); o cartão mostra a situação atual dele.
 import { Erro, texto, agora, primeiro } from '../util.js';
-import { avisar } from '../avisos.js';
+import { avisarChat } from '../avisos.js';
 
 const CAMPOS = 'm.id, m.usuario_id, u.nome, m.texto, m.automatica, m.apagada, m.criado_em, m.cita_conta_id, m.cita_pagador_id';
 
@@ -33,14 +33,14 @@ export default [
     if (!antes) {
       // Quem abriu o chat já viu tudo: zera o contador e os avisos de mensagem nova.
       await env.DB.batch([
-        env.DB.prepare('INSERT INTO chat_lido (usuario_id, ultima) VALUES (?1, (SELECT COALESCE(MAX(id), 0) FROM mensagens WHERE casa_id = ?2)) ON CONFLICT(usuario_id) DO UPDATE SET ultima = excluded.ultima').bind(eu.id, eu.casa_id),
+        env.DB.prepare('INSERT INTO chat_lido (usuario_id, ultima, visto_em) VALUES (?1, (SELECT COALESCE(MAX(id), 0) FROM mensagens WHERE casa_id = ?2), ?3) ON CONFLICT(usuario_id) DO UPDATE SET ultima = excluded.ultima, visto_em = excluded.visto_em').bind(eu.id, eu.casa_id, Date.now()),
         env.DB.prepare("UPDATE avisos SET lido = 1 WHERE usuario_id = ? AND link = 'chat' AND lido = 0").bind(eu.id),
       ]);
     }
     return { mensagens: await comCitacoes(env, eu.casa_id, msgs), tem_mais: !url.searchParams.has('depois') && msgs.length === 50 };
   }],
 
-  ['POST', '/chat', 'logado', async ({ env, eu, corpo }) => {
+  ['POST', '/chat', 'logado', async ({ env, eu, corpo, ctx }) => {
     const t = texto(corpo.texto, 'mensagem', 1000, false), conta = Number(corpo.cita_conta_id) || null, pagador = conta ? Number(corpo.cita_pagador_id) || null : null;
     if (!t && !conta) throw new Erro('Escreva uma mensagem.');
     // Freio contra enxurrada: no máximo 20 mensagens por minuto por pessoa.
@@ -48,9 +48,10 @@ export default [
     if (recentes.n >= 20) throw new Erro('Muitas mensagens seguidas. Espere um minuto.', 429);
     if (conta && !(await env.DB.prepare(SQL_PAGAMENTO + ' AND c.id = ? AND q.pagador_id = ? GROUP BY c.id, q.pagador_id').bind(eu.casa_id, conta, pagador).first())) throw new Erro('Pagamento não encontrado.');
     const r = await env.DB.prepare('INSERT INTO mensagens (casa_id, usuario_id, texto, cita_conta_id, cita_pagador_id, criado_em) VALUES (?,?,?,?,?,?)').bind(eu.casa_id, eu.id, t, conta, pagador, agora()).run();
-    // Notificação para os outros: no máximo uma a cada 10 minutos por pessoa, para não incomodar.
-    const { results } = await env.DB.prepare('SELECT id FROM usuarios WHERE casa_id = ? AND ativo = 1 AND id <> ?').bind(eu.casa_id, eu.id).all();
-    for (const u of results) await avisar(env, u.id, { chave: `chat:${u.id}:${Math.floor(Date.now() / 600000)}`, titulo: `${primeiro(eu.nome)} no chat da casa`, texto: t ? t.slice(0, 90) : 'Citou um pagamento.', link: 'chat' });
+    // Notificação para os outros a cada mensagem, menos para quem está com o chat aberto agora (viu nos últimos 20 segundos).
+    const { results } = await env.DB.prepare('SELECT u.id, COALESCE(l.visto_em, 0) AS visto_em FROM usuarios u LEFT JOIN chat_lido l ON l.usuario_id = u.id WHERE u.casa_id = ? AND u.ativo = 1 AND u.id <> ?').bind(eu.casa_id, eu.id).all();
+    const tarefa = async () => { for (const u of results) if (u.visto_em < Date.now() - 20000) await avisarChat(env, u.id, `${primeiro(eu.nome)} no chat da casa`, t ? t.slice(0, 120) : 'Citou um pagamento.').catch((e) => console.error('aviso do chat', e)); };
+    if (ctx && ctx.waitUntil) ctx.waitUntil(tarefa()); else await tarefa(); // quem escreveu não espera o envio das notificações
     return { id: r.meta.last_row_id };
   }],
 
