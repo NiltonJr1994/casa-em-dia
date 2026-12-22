@@ -35,9 +35,12 @@ export function refazerParte(f) {
   f.querySelector('#quem-divide').hidden = tipo === 'auto';
   f.querySelectorAll('.parte').forEach((c) => { c.hidden = !man || !n.includes(+c.dataset.v); });
   if (f.repetir) { f.querySelector('#semvalor').hidden = f.repetir.value !== 'muda'; if (man && f.repetir.value) { f.divisao.value = 'auto'; return refazerParte(f); } }
-  const auto = tipo === 'auto' ? ' Quem entrar na casa depois passa a dividir também, enquanto ninguém tiver pago e a conta não tiver vencido.' : '';
-  if (!v || !n.length) p.textContent = tipo === 'auto' ? `Hoje são ${n.length} ${n.length === 1 ? 'morador' : 'moradores'}.` + auto : '';
-  else if (man) { const s = n.reduce((t, u) => t + (lerValor(f.querySelector(`[data-v="${u}"]`).value) || 0), 0); p.textContent = s === v ? 'As partes fecham com o total.' : s < v ? `Faltam ${reais(v - s)} para fechar.` : `Passou ${reais(s - v)} do total.`; } else p.textContent = `${n.length} ${n.length === 1 ? 'pessoa' : 'pessoas'}, ${reais(Math.floor(v / n.length))} cada.${v % n.length ? ` ${v % n.length === 1 ? 'Sobra 1 centavo, que fica' : 'Sobram ' + (v % n.length) + ' centavos, que ficam'} com o último a pagar.` : ''}` + auto;
+  // Na divisão automática vale o número de pessoas da casa (Mais > Dados da casa), mesmo com gente ainda sem cadastro.
+  const casa = estado.eu.casa, q = tipo === 'auto' ? Math.max(casa.moradores || 0, n.length) : n.length, faltam = q - n.length;
+  const gente = (x) => `${x} ${x === 1 ? 'pessoa' : 'pessoas'}`;
+  const auto = tipo === 'auto' ? (faltam ? ` ${faltam === 1 ? 'Falta 1 pessoa se cadastrar: a parte dela fica guardada' : 'Faltam ' + faltam + ' pessoas se cadastrarem: a parte delas fica guardada'} até entrar na casa.` : ' Quem entrar na casa depois passa a dividir também, enquanto ninguém tiver pago e a conta não tiver vencido.') : '';
+  if (!v || !n.length) p.textContent = tipo === 'auto' ? `A casa divide entre ${gente(q)}.` + auto : '';
+  else if (man) { const s = n.reduce((t, u) => t + (lerValor(f.querySelector(`[data-v="${u}"]`).value) || 0), 0); p.textContent = s === v ? 'As partes fecham com o total.' : s < v ? `Faltam ${reais(v - s)} para fechar.` : `Passou ${reais(s - v)} do total.`; } else p.textContent = `${gente(q)}, ${reais(Math.floor(v / q))} cada.${v % q ? ` ${v % q === 1 ? 'Sobra 1 centavo, que fica' : 'Sobram ' + (v % q) + ' centavos, que ficam'} com o último a pagar.` : ''}` + auto;
 }
 document.addEventListener('input', async (e) => {
   const f = e.target.form;

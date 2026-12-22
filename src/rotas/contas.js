@@ -35,11 +35,47 @@ async function passarSobra(env, contaId, pagadorId) {
 
 // Contas com divisão automática (pessoas = 'todos') acompanham quem mora na casa: quando alguém entra ou sai,
 // são divididas de novo. Só as que ainda não venceram e em que ninguém pagou, para não mexer em valor já pago.
-export async function redividirAutomaticas(env, casaId) {
+// "vencidas" = true quando o administrador muda o número de pessoas da casa: aí as vencidas também são refeitas.
+export async function redividirAutomaticas(env, casaId, vencidas = false) {
   const { results } = await env.DB.prepare(`SELECT id, valor FROM contas c WHERE casa_id = ? AND pessoas = 'todos' AND excluida = 0 AND valor IS NOT NULL AND vencimento >= ?
-    AND NOT EXISTS (SELECT 1 FROM cotas q WHERE q.conta_id = c.id AND q.status <> 'pendente')`).bind(casaId, hoje()).all();
+    AND NOT EXISTS (SELECT 1 FROM cotas q WHERE q.conta_id = c.id AND q.status <> 'pendente')`).bind(casaId, vencidas ? '0000-00-00' : hoje()).all();
   for (const c of results) await dividirConta(env, casaId, c.id, c.valor, 'todos');
+  await ocuparVagas(env, casaId, results.map((c) => c.id));
   return results.length;
+}
+
+// Quantas pessoas dividem as contas: o número que o administrador informou ou, se for maior, quem já está cadastrado.
+export async function tamanhoDaCasa(env, casaId, cadastrados) {
+  const c = await env.DB.prepare('SELECT moradores FROM casas WHERE id = ?').bind(casaId).first();
+  return Math.max((c && c.moradores) || 0, cadastrados);
+}
+
+// Contas que ficaram com parte "sem dono" (a casa tem mais gente do que cadastros): quem entra agora recebe a sua parte,
+// do mesmo valor das outras. Vale também para conta vencida ou com alguém já pago, porque o valor dos outros não muda.
+async function ocuparVagas(env, casaId, feitas) {
+  const gente = await ativos(env, casaId), n = await tamanhoDaCasa(env, casaId, gente.length);
+  const { results } = await env.DB.prepare("SELECT id, valor FROM contas WHERE casa_id = ? AND pessoas = 'todos' AND excluida = 0 AND valor IS NOT NULL AND quitada_em IS NULL").bind(casaId).all();
+  for (const c of results) {
+    if (feitas.includes(c.id)) continue;
+    const cotas = (await env.DB.prepare('SELECT usuario_id, valor FROM cotas WHERE conta_id = ?').bind(c.id).all()).results;
+    const base = Math.floor(c.valor / n);
+    if (!cotas.length || cotas.length >= n || cotas.some((q) => q.valor !== base)) continue; // não foi dividida por este número de pessoas
+    let tem = cotas.length;
+    for (const u of gente) {
+      if (tem >= n || cotas.some((q) => q.usuario_id === u.id)) continue;
+      tem++;
+      const pagador = gente.some((g) => g.id === u.paga_por) ? u.paga_por : u.id;
+      await env.DB.prepare('INSERT INTO cotas (conta_id, usuario_id, pagador_id, valor) VALUES (?,?,?,?)').bind(c.id, u.id, pagador, base + (tem === n ? c.valor % n : 0)).run();
+    }
+  }
+}
+
+// Parte da conta que ainda não tem dono, porque falta gente da casa se cadastrar.
+function comVagas(c) {
+  const soma = c.cotas.reduce((s, q) => s + q.valor, 0), base = c.cotas.length ? Math.min(...c.cotas.map((q) => q.valor)) : 0;
+  c.sem_dono = c.pessoas === 'todos' && c.valor && base && soma < c.valor ? c.valor - soma : 0;
+  c.vagas = c.sem_dono ? Math.max(1, Math.floor(c.sem_dono / base)) : 0;
+  return c;
 }
 
 export async function dividirConta(env, casaId, contaId, valor, pessoas, valores = null) {
@@ -53,8 +89,10 @@ export async function dividirConta(env, casaId, contaId, valor, pessoas, valores
   } else {
     const ids = pessoas === 'todos' ? validos : validos.filter((i) => JSON.parse(pessoas).includes(i));
     if (!ids.length) throw new Erro('Escolha pelo menos um morador.');
-    if (valor < ids.length) throw new Erro('O valor é pequeno demais para dividir.');
-    partes = dividir(valor, ids);
+    // "Todos": divide pelo número de pessoas da casa, mesmo que algumas ainda não tenham cadastro.
+    const n = pessoas === 'todos' ? await tamanhoDaCasa(env, casaId, ids.length) : ids.length;
+    if (valor < n) throw new Erro('O valor é pequeno demais para dividir.');
+    partes = n > ids.length ? ids.map((id) => ({ id, valor: Math.floor(valor / n) })) : dividir(valor, ids);
   }
   // Quem paga cada parte: mantém quem já tinha assumido; senão, o responsável fixo; senão, a própria pessoa.
   const ja = new Map((await env.DB.prepare('SELECT usuario_id, pagador_id FROM cotas WHERE conta_id = ?').bind(contaId).all()).results.map((q) => [q.usuario_id, q.pagador_id]));
@@ -109,7 +147,7 @@ export async function listarContas(env, casaId, ini, fim) {
   const { results: cotas } = await env.DB.prepare(`SELECT q.id, q.conta_id, q.usuario_id, q.pagador_id, q.valor, q.status, q.pago_em, u.nome, g.nome AS pagador_nome FROM cotas q
     JOIN contas c ON c.id = q.conta_id JOIN usuarios u ON u.id = q.usuario_id JOIN usuarios g ON g.id = q.pagador_id
     WHERE c.casa_id = ? AND c.vencimento BETWEEN ? AND ? AND c.excluida = 0 ORDER BY u.nome`).bind(casaId, ini, fim).all();
-  return contas.map((c) => ({ ...c, cotas: cotas.filter((q) => q.conta_id === c.id) }));
+  return contas.map((c) => comVagas({ ...c, cotas: cotas.filter((q) => q.conta_id === c.id) }));
 }
 
 export default [
@@ -130,7 +168,7 @@ export default [
     const { results } = await env.DB.prepare(`SELECT q.*, u.nome, g.nome AS pagador_nome, k.nome AS confirmado_nome FROM cotas q JOIN usuarios u ON u.id = q.usuario_id
       JOIN usuarios g ON g.id = q.pagador_id LEFT JOIN usuarios k ON k.id = q.confirmado_por WHERE q.conta_id = ? ORDER BY u.nome`).bind(id).all();
     c.cotas = results;
-    return { conta: c };
+    return { conta: comVagas(c) };
   }],
 
   ['POST', '/contas', 'admin', async ({ env, eu, corpo }) => {

@@ -61,7 +61,7 @@ export function biscoito(req, token, segundos) {
 export async function usuarioDaSessao(req, env) {
   const token = lerToken(req, env);
   if (!token) return null;
-  return env.DB.prepare(`SELECT u.*, c.nome AS casa_nome, c.sabado_util, c.codigo AS casa_codigo, c.lembra_salario, c.lembra_antes, c.lembra_dia, c.lembra_atraso, c.lembra_vezes FROM sessoes s
+  return env.DB.prepare(`SELECT u.*, c.nome AS casa_nome, c.sabado_util, c.codigo AS casa_codigo, c.moradores AS casa_moradores, c.lembra_salario, c.lembra_antes, c.lembra_dia, c.lembra_atraso, c.lembra_vezes FROM sessoes s
     JOIN usuarios u ON u.id = s.usuario_id JOIN casas c ON c.id = u.casa_id
     WHERE s.token = ? AND s.expira > ? AND u.ativo = 1`).bind(await resumo(token), Date.now()).first();
 }

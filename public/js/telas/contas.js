@@ -13,14 +13,14 @@ export async function contas() {
   return html`<div class="topo"><h1>Contas da casa</h1>${adm() ? html`<a class="botao" href="#nova-conta">${icone('mais1')} Nova conta</a>` : ''}</div>
   <div class="filtros">${barraPeriodo(per)}${l.length > 4 ? campoBusca('Buscar conta') : ''}</div>
   ${l.length ? html`<section class="cartao"><p class="soma"><span>Total do período</span><b>${reais(tot)}</b><span>Você paga ${reais(minha)}</span></p><ul class="lista">${l.map((c) => {
-    const pagos = c.cotas.filter((q) => q.status === 'pago').length, v = prazo(c.vencimento), aberta = pagos < c.cotas.length;
+    const pagos = c.cotas.filter((q) => q.status === 'pago').length, v = prazo(c.vencimento), aberta = pagos < c.cotas.length + c.vagas;
     return html`<li data-item><a class="cheio" href="#conta-${c.id}"><div><b>${c.descricao}</b><span class="${v.atraso && aberta ? 'urgente' : ''}">${!c.valor ? v.t + ' · aguardando o valor' : aberta ? v.t : c.quitada_em ? 'Paga à empresa em ' + br(c.quitada_em) : 'Todos pagaram'}</span></div><div class="v"><b>${c.valor ? reais(c.valor) : 'Sem valor'}</b><span>${br(c.vencimento)}</span></div><div class="gente-linha">${c.cotas.map(pessoa)}</div></a></li>`; })}</ul><p class="vazio" id="sem-busca" hidden>Nenhuma conta com esse nome.</p></section>` : html`<p class="vazio">Nenhuma conta neste período.</p>`}
   ${adm() ? html`<p><a href="#fixas">Ver contas que se repetem todo mês</a></p>` : ''}`;
 }
 
 export async function conta(id) {
   const { conta: c } = await api('GET', '/contas/' + id), eu = estado.eu, v = prazo(c.vencimento);
-  const algumPago = c.cotas.some((q) => q.status !== 'pendente'), todos = c.cotas.length && c.cotas.every((q) => q.status === 'pago');
+  const algumPago = c.cotas.some((q) => q.status !== 'pendente'), todos = c.cotas.length && !c.vagas && c.cotas.every((q) => q.status === 'pago');
   const meus = c.cotas.filter((q) => q.pagador_id === eu.id && q.status === 'pendente'), meuTotal = meus.reduce((s, q) => s + q.valor, 0), deOutros = meus.filter((q) => q.usuario_id !== eu.id);
   const vistos = {};
   const linha = (q) => {
@@ -44,7 +44,7 @@ export async function conta(id) {
     <dl class="dados"><div><dt>Vencimento</dt><dd class="${v.atraso && !todos ? 'urgente' : ''}">${brAno(c.vencimento)}${todos || v.t.indexOf('dia ') > 0 ? '' : ' (' + v.t.toLowerCase() + ')'}</dd></div><div><dt>Categoria</dt><dd>${c.categoria}</dd></div><div><dt>Quem recebe o Pix</dt><dd>${c.pix_titular || 'Sem chave Pix'}</dd></div>${c.observacao ? html`<div><dt>Observação</dt><dd>${c.observacao}</dd></div>` : ''}</dl>
     ${verAnexo(c.anexo_id, 'Ver a conta')}</section>
   ${meus.length ? html`<div class="pagar-topo"><div><b>${reais(meuTotal)}</b><span>${deOutros.length ? 'Sua parte e a de ' + deOutros.map((q) => primeiro(q.nome)).join(' e ') + ', em um Pix só' : 'É a sua parte nesta conta'}</span></div><button class="sol" data-a="pagar" data-id="${id}">Pagar com Pix</button></div>` : ''}
-  ${c.cotas.length ? html`<section class="cartao"><h2>Quem paga o quê</h2><ul class="lista">${c.cotas.map(linha)}</ul></section>` : ''}
+  ${c.cotas.length ? html`<section class="cartao"><h2>Quem paga o quê</h2><ul class="lista">${c.cotas.map(linha)}${c.vagas ? html`<li><div><b>${c.vagas === 1 ? 'Falta 1 pessoa se cadastrar' : 'Faltam ' + c.vagas + ' pessoas se cadastrarem'}</b><span>A casa divide entre ${c.cotas.length + c.vagas}. Quem entrar recebe a sua parte nesta conta.${adm() ? html` <a href="#moradores">Convidar ou cadastrar</a>` : ''}</span></div><b class="v">${reais(c.sem_dono)}</b></li>` : ''}</ul></section>` : ''}
   ${c.valor ? html`<section class="cartao"><h2>Pagamento à empresa</h2>${c.quitada_em ? html`<p class="bom">Paga em ${brAno(c.quitada_em)}. ${verAnexo(c.quitada_anexo_id)}</p>` : html`<p>${todos ? 'Todos já pagaram. Falta registrar o pagamento da conta.' : 'Ainda não registrado.'}</p>`}${adm() ? (c.quitada_em ? html`<button class="leve pq" data-a="quitarDesfaz" data-id="${id}">Desfazer registro</button>` : html`<button class="${todos ? '' : 'leve'}" data-a="quitar" data-id="${id}">Registrar que a conta foi paga</button>`) : ''}</section>` : ''}
   ${adm() && !algumPago ? html`<p><button class="link perigo-t" data-a="excluirConta" data-id="${id}">${icone('lixo', 1)} Excluir esta conta</button></p>` : ''}</div>`;
 }

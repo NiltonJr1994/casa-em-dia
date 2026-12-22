@@ -1,4 +1,4 @@
-# Casa em Dia (versão 0.5)
+# Casa em Dia (versão 0.6)
 
 Feito por N. J. Softwares. Contato: contato@njsoftwares.com.br
 
@@ -69,6 +69,12 @@ Sem isso, "Esqueci minha senha" avisa o administrador, que manda o link pelo Wha
 - **Feriados:** só os nacionais, Carnaval e Corpus Christi.
 - **Senhas:** a proteção foi ajustada ao plano grátis da Cloudflare. Ao vender, use o plano pago e aumente `VOLTAS` em `src/seguranca.js`.
 - **Bancos D1:** este projeto usa um banco por ambiente. O plano grátis tem limite por conta, veja quantos você já usa.
+
+## O que entrou na versão 0.6
+- **Quantas pessoas dividem as contas** (Mais > Dados da casa): informe o total de pessoas da casa, mesmo que nem todas tenham cadastro. A divisão automática passa a usar esse número, então o Pix de cada um já sai com a parte certa. A parte de quem falta aparece na conta como "Faltam N pessoas se cadastrarem" e vai para a pessoa quando ela entrar, sem mudar o valor dos outros.
+- Ao mudar esse número, as contas automáticas em que ninguém pagou são divididas de novo, inclusive as vencidas.
+- Em branco (ou zero), continua dividindo só entre quem tem cadastro.
+- Banco: migração `0006_tamanho_da_casa.sql`.
 
 ## O que entrou na versão 0.5
 - **Foto de perfil:** dá para escolher uma foto ao criar o acesso (pedido de acesso, link de convite, link de primeira senha e criação da casa) e trocar ou remover em Mais > Meu perfil. Ela aparece ao lado do nome para todos da casa; sem foto, ficam as iniciais. O app corta e reduz a foto antes de enviar (cerca de 10 KB).

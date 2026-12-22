@@ -262,6 +262,31 @@ try {
   certo('endereço de push falso', (await ana('POST', '/push', { endereco: 'https://malicioso.com/x' })).s === 400);
   certo('site abre', (await fetch(U + '/')).status === 200);
   certo('site manda os cabeçalhos de segurança', await fetch(U + '/').then((x) => /frame-ancestors 'none'/.test(x.headers.get('content-security-policy') || '') && !!x.headers.get('strict-transport-security')));
+  // tamanho da casa: divide pelo número de pessoas, mesmo com gente ainda sem cadastro
+  const nAt = (await adm('GET', '/eu')).casa.cadastrados, T = nAt + 3;
+  certo('morador não muda o tamanho da casa', (await ana('PUT', '/casa', { nome: 'Casa', moradores: T })).s === 403);
+  certo('tamanho inválido', (await adm('PUT', '/casa', { nome: 'Casa', moradores: 31 })).s === 400 && (await adm('PUT', '/casa', { nome: 'Casa', moradores: 2.5 })).s === 400);
+  const vencida = await adm('POST', '/contas', { descricao: 'Vencida', categoria: 'Outros', valor: 10000, vencimento: somarDias(h, -3) });
+  certo('admin define o tamanho e as contas sem pagamento são refeitas', (await adm('PUT', '/casa', { nome: 'Casa', moradores: T })).refeitas >= 1 && (await adm('GET', '/eu')).casa.moradores === T);
+  const cv = (await adm('GET', '/contas/' + vencida.id)).conta, baseV = Math.floor(cv.valor / T);
+  certo('conta vencida passa a ser dividida pelo tamanho da casa', cv.cotas.length === nAt && cv.cotas.every((q) => q.valor === baseV) && cv.vagas === 3 && cv.sem_dono === cv.valor - nAt * baseV);
+  const nova6 = await adm('POST', '/contas', { descricao: 'Por todos', categoria: 'Outros', valor: 10000, vencimento: h, pix_id: k.id });
+  const c6 = (await adm('GET', '/contas/' + nova6.id)).conta, base6 = Math.floor(c6.valor / T);
+  certo('conta nova: cada um paga o total dividido pelo tamanho da casa', c6.cotas.length === nAt && c6.cotas.every((q) => q.valor === base6) && c6.vagas === 3);
+  certo('o Pix sai com a parte, não com o total', (await ana('GET', `/contas/${nova6.id}/pix`)).valor === base6);
+  certo('na lista a conta mostra as vagas', (await ana('GET', `/contas?${per}`)).contas.find((c) => c.id === nova6.id).vagas === 3);
+  await ana('POST', `/contas/${nova6.id}/informar`, { data: h });
+  const convT = (await adm('POST', '/convites')).link.split('convite-')[1], tito = pessoa();
+  await tito('POST', '/convite/usar', { token: convT, nome: 'Tito', email: 'tito@x.com', senha: 'senhadotito1' });
+  const idTito = (await tito('GET', '/eu')).id, c6b = (await adm('GET', '/contas/' + nova6.id)).conta;
+  certo('quem entra depois recebe a sua parte, sem mexer na dos outros', c6b.cotas.length === nAt + 1 && c6b.cotas.every((q) => q.valor === base6) && c6b.vagas === 2 && c6b.cotas.some((q) => q.usuario_id === idTito));
+  certo('e também na conta vencida', (await adm('GET', '/contas/' + vencida.id)).conta.cotas.some((q) => q.usuario_id === idTito));
+  certo('quem já pagou continua pago', c6b.cotas.find((q) => q.usuario_id === idAna).status !== 'pendente');
+  // casa completa: o último a entrar fica com os centavos que sobram
+  await adm('PUT', '/casa', { nome: 'Casa', moradores: nAt + 1 });
+  const cheia = await adm('POST', '/contas', { descricao: 'Cheia', categoria: 'Outros', valor: 10000, vencimento: h });
+  const cc = (await adm('GET', '/contas/' + cheia.id)).conta;
+  certo('casa completa fecha o total', cc.vagas === 0 && cc.cotas.reduce((s, q) => s + q.valor, 0) === cc.valor);
   // 2ª parte: com os limites ligados, a 11ª tentativa de entrar no mesmo minuto é barrada
   await desligar(srv); srv = await ligar(false);
   let barrou = 0, passou = 0;

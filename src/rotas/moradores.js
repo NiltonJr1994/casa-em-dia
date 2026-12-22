@@ -130,7 +130,13 @@ export default [
   }],
 
   ['PUT', '/casa', 'admin', async ({ env, eu, corpo }) => {
-    await env.DB.prepare('UPDATE casas SET nome = ?, sabado_util = ? WHERE id = ?').bind(texto(corpo.nome, 'nome da casa', 60), corpo.sabado_util ? 1 : 0, eu.casa_id).run();
+    const n = corpo.moradores === undefined || corpo.moradores === '' ? 0 : Number(corpo.moradores);
+    if (!Number.isInteger(n) || n < 0 || n > 30) throw new Erro('Confira quantas pessoas dividem as contas (até 30).');
+    const antes = await env.DB.prepare('SELECT moradores FROM casas WHERE id = ?').bind(eu.casa_id).first();
+    await env.DB.prepare('UPDATE casas SET nome = ?, sabado_util = ?, moradores = ? WHERE id = ?').bind(texto(corpo.nome, 'nome da casa', 60), corpo.sabado_util ? 1 : 0, n, eu.casa_id).run();
+    // Mudou o número de pessoas: refaz a divisão das contas automáticas em que ninguém pagou ainda.
+    if (antes.moradores !== n) { const feitas = await redividirAutomaticas(env, eu.casa_id, true); await registrar(env, eu, `definiu que ${n || 'só quem tem cadastro'} ${n ? 'pessoas dividem' : 'divide'} as contas`); return { refeitas: feitas }; }
+    return { refeitas: 0 };
   }],
 
   // Quando e com que frequência os moradores são lembrados de pagar. Só o administrador muda.

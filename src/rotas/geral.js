@@ -27,7 +27,7 @@ export default [
     if (eu.papel === 'admin' && !codigo) { codigo = novoCodigo(); await env.DB.prepare('UPDATE casas SET codigo = ? WHERE id = ? AND codigo IS NULL').bind(codigo, eu.casa_id).run(); }
     return {
     id: eu.id, nome: eu.nome, email: eu.email, telefone: eu.telefone, papel: eu.papel, autonomo: eu.autonomo, recebe_tipo: eu.recebe_tipo, recebe_dia: eu.recebe_dia,
-    casa: { nome: eu.casa_nome, sabado_util: eu.sabado_util, codigo, lembretes: lembretesDe(eu) }, hoje: hoje(), categorias: CATEGORIAS,
+    casa: { nome: eu.casa_nome, sabado_util: eu.sabado_util, codigo, lembretes: lembretesDe(eu), moradores: eu.casa_moradores || 0, cadastrados: (await env.DB.prepare('SELECT COUNT(*) AS n FROM usuarios WHERE casa_id = ? AND ativo = 1').bind(eu.casa_id).first()).n }, hoje: hoje(), categorias: CATEGORIAS,
     fotos: await fotosDaCasa(env, eu.casa_id),
     };
   }],

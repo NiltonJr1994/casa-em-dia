@@ -57,7 +57,7 @@ export async function inicio() {
 
   const quemPagou = comValor.length ? html`<section class="cartao"><div class="topo"><h2>Quem já pagou</h2><a href="#contas">Ver todas as contas</a></div><ul class="lista">${comValor.map((c) => {
     const pagos = c.cotas.filter((q) => q.status === 'pago').length, v = prazo(c.vencimento);
-    return html`<li><div><a href="#conta-${c.id}"><b>${c.descricao}</b></a><span class="${v.atraso && pagos < c.cotas.length ? 'urgente' : ''}">${pagos === c.cotas.length ? 'Todos pagaram' : v.t + ' · ' + pagos + ' de ' + c.cotas.length + ' pagaram'}</span></div><b class="v">${reais(c.valor)}</b><div class="gente-linha">${c.cotas.map(pessoa)}</div></li>`; })}</ul></section>` : '';
+    return html`<li><div><a href="#conta-${c.id}"><b>${c.descricao}</b></a><span class="${v.atraso && pagos < c.cotas.length + c.vagas ? 'urgente' : ''}">${pagos === c.cotas.length + c.vagas ? 'Todos pagaram' : v.t + ' · ' + pagos + ' de ' + (c.cotas.length + c.vagas) + ' pagaram'}</span></div><b class="v">${reais(c.valor)}</b><div class="gente-linha">${c.cotas.map(pessoa)}</div></li>`; })}</ul></section>` : '';
 
   const meuMes = html`<section class="cartao"><h2>Seu mês</h2><div class="tres"><a href="#contas"><span>Você paga na casa</span><b>${reais(d.meu.total)}</b><small>${reais(d.meu.pago)} já confirmados</small></a><a href="#gastos"><span>Gastos pessoais</span><b>${reais(d.pessoal.total)}</b><small>${d.pessoal.falta ? reais(d.pessoal.falta) + ' ainda a pagar' : 'Só você vê'}</small></a>
     ${eu.autonomo ? html`<a href="#empresa"><span>Gastos da empresa</span><b>${reais(d.empresa.total)}</b><small>${d.empresa.falta ? reais(d.empresa.falta) + ' ainda a pagar' : 'Só você vê'}</small></a>` : ''}</div></section>`;
