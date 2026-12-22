@@ -7,9 +7,12 @@ if not exist node_modules\node-win-x64\bin\node.exe (echo Preparando pela primei
 
 echo.
 echo [1 de 4] Conferindo o login na Cloudflare...
-call npx wrangler whoami 2>&1 | findstr /i /c:"not authenticated" >nul && (
-  echo O navegador vai abrir para voce entrar na Cloudflare e clicar em Allow.
-  call npx wrangler login || (pause & exit /b)
+call npx wrangler whoami 2>&1 | findstr /i /c:"You are logged in" >nul || (
+  echo.
+  echo  Este computador ainda nao esta conectado a Cloudflare.
+  echo  O navegador vai abrir: entre na sua conta e clique em ALLOW. Depois volte aqui.
+  echo.
+  call npx wrangler login || (echo NAO PUBLICOU: o login nao foi concluido. & pause & exit /b)
 )
 set CI=1
 
