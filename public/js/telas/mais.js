@@ -35,11 +35,10 @@ export async function lembretes() {
   const s = await situacaoPush();
   return html`${volta}<div class="topo"><h1>Lembretes e som</h1></div><div class="pilha">
   <section class="cartao"><h2>Com o app fechado</h2><p>${textoPush[s]}</p>${s === 'desligada' ? html`<button data-a="ligarPush">Ligar notificações</button>` : s === 'ligada' ? html`<div class="botoes"><button data-a="testarPush">Enviar um teste</button><button class="leve" data-a="desligarPush">Desligar</button></div>` : ''}
-  <p class="nota">O volume é o da notificação do celular. Para ouvir melhor, aumente o volume de notificações nas configurações do aparelho.</p></section>
+  <p class="nota">O volume é o da notificação do celular. Para ouvir melhor, aumente o volume de notificações nas configurações do aparelho.</p><details><summary>O teste não apareceu?</summary><ul class="simples"><li>Desligue o modo "Não perturbe" (a lua no alto da tela): ele esconde ou silencia as notificações.</li><li>Nas configurações do celular, em Apps, abra o Chrome (ou o Casa em Dia, se instalou) e permita as notificações.</li><li>Em celulares Xiaomi, Samsung e Motorola, tire a restrição de bateria desse app. No Xiaomi, ligue também o "Início automático".</li></ul></details></section>
   <section class="cartao"><h2>Com o app aberto</h2><p>Um alarme alto toca até você responder.</p><button data-a="testarSom">Ouvir o alarme</button><label class="marca"><input type="checkbox" id="com-som" ${marcado(guardar('som') !== 'nao')}> Tocar o alarme neste aparelho</label></section>
   <section class="cartao"><h2>Quando o app lembra</h2><ul class="simples">${quandoLembra(estado.eu.casa.lembretes).map((t) => html`<li>${t}</li>`)}<li>Quando alguém paga, assume uma parte ou escreve no chat (sem alarme)</li></ul><p class="nota">${estado.eu.papel === 'admin' ? html`Você define essas regras em <a href="#regras-lembrete">Lembretes de pagamento</a>.` : 'Quem define essas regras é o administrador da casa.'}</p></section></div>`;
 }
-acoes.testarPush = async () => { const r = await api('POST', '/push/teste'); recado(r.aparelhos ? 'Teste enviado. Deve chegar em alguns segundos.' : 'O envio falhou. Desligue e ligue as notificações de novo.', !r.aparelhos); };
 document.addEventListener('change', (e) => {
   if (e.target.id === 'com-som') guardar('som', e.target.checked ? 'sim' : 'nao');
   if (e.target.name === 'letra' || e.target.name === 'tema') { guardar(e.target.name, e.target.value); aplicarAparencia(); }

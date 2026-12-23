@@ -3,6 +3,9 @@ import { spawn, execSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { diaUtil, feriados, dataNoMes, hoje, somarDias, somarMeses } from '../src/datas.js';
 import { gerarPix, crc16, normalizarChave } from '../src/pix.js';
+import { createECDH, hkdfSync, createDecipheriv, createPublicKey, verify } from 'node:crypto';
+import { b64, deB64, enviarPara } from '../src/push.js';
+import { avisar } from '../src/avisos.js';
 import { partesIguais } from '../src/rotas/contas.js';
 
 let ok = 0, ruins = 0;
@@ -35,6 +38,40 @@ certo('com a sobra no fim e pagamentos no meio, não muda', partesIguais(10000, 
 certo('pagamento devolvido volta a dividir por igual', vals(partesIguais(48881, [cota(1, 24440), cota(2, 12220), cota(3, 12221)], g3, g3, 3)) === '16293,16293,16295');
 certo('toda paga: nada a dividir', partesIguais(10000, [cota(1, 5000, 'pago'), cota(2, 5000, 'pago')], g3, g3, 3) === null);
 certo('mantém quem assumiu a parte', partesIguais(9000, [cota(1, 4500), cota(2, 4500, 'pendente', 1)], g3, g3, 3)[1].pagador === 1);
+
+// Notificação no celular: faz o papel do Google e do aparelho, e abre a mensagem com outra biblioteca (node:crypto)
+{
+  const cel = createECDH('prime256v1'); cel.generateKeys(); const auth = crypto.getRandomValues(new Uint8Array(16));
+  const par = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const vapid = { publica: b64(await crypto.subtle.exportKey('raw', par.publicKey)), privada: await crypto.subtle.exportKey('jwk', par.privateKey) };
+  const ap = { id: 1, endereco: 'https://fcm.googleapis.com/fcm/send/abc', p256dh: b64(cel.getPublicKey()), auth: b64(auth) };
+  const rede = globalThis.fetch, pedidos = []; let respostas = [201];
+  globalThis.fetch = async (u, o) => { pedidos.push({ u, ...o }); const x = respostas.length > 1 ? respostas.shift() : respostas[0]; if (!x) throw new Error('fora do ar'); return new Response(null, { status: x }); };
+  const erro = console.error; console.error = () => {};
+  const abrirMsg = (b) => {
+    const buf = Buffer.from(b), sal = buf.subarray(0, 16), n = buf[20], pub = buf.subarray(21, 21 + n), dados = buf.subarray(21 + n);
+    const base = Buffer.from(hkdfSync('sha256', cel.computeSecret(pub), auth, Buffer.concat([Buffer.from('WebPush: info\0'), cel.getPublicKey(), pub]), 32));
+    const d = createDecipheriv('aes-128-gcm', Buffer.from(hkdfSync('sha256', base, sal, 'Content-Encoding: aes128gcm\0', 16)), Buffer.from(hkdfSync('sha256', base, sal, 'Content-Encoding: nonce\0', 12)));
+    d.setAuthTag(dados.subarray(-16)); const t = Buffer.concat([d.update(dados.subarray(0, -16)), d.final()]);
+    return t[t.length - 1] === 2 && JSON.parse(t.subarray(0, -1).toString());
+  };
+  const av = { id: 7, titulo: 'Água: você paga R$ 170,87', texto: 'Vence amanhã 🙂', link: 'conta-1', alarme: 1 };
+  certo('push aceito', (await enviarPara(ap, vapid, 'mailto:a@b.com', av)) === 201);
+  const pd = pedidos[0];
+  certo('o aparelho abre a notificação cifrada', JSON.stringify(abrirMsg(pd.body)) === JSON.stringify(av) && pd.headers['Content-Encoding'] === 'aes128gcm');
+  certo('o texto não vai aberto', !Buffer.from(pd.body).includes('170,87'));
+  const [cab, cor, ass] = pd.headers.Authorization.match(/t=([^,]+),/)[1].split('.'), jwt = JSON.parse(Buffer.from(deB64(cor)));
+  certo('assinatura do envio confere', verify('sha256', Buffer.from(cab + '.' + cor), { key: createPublicKey({ key: await crypto.subtle.exportKey('jwk', par.publicKey), format: 'jwk' }), dsaEncoding: 'ieee-p1363' }, deB64(ass)) && jwt.aud === 'https://fcm.googleapis.com' && jwt.exp - Date.now() / 1000 < 86400);
+  certo('aparelho antigo, sem chaves: vai vazio', (await enviarPara({ endereco: ap.endereco }, vapid, 'mailto:a@b.com', av)) === 201 && pedidos[1].body === undefined);
+  respostas = [503, 201]; certo('tenta de novo se o serviço falhar', (await enviarPara(ap, vapid, 'mailto:a@b.com', av)) === 201);
+  respostas = [0]; certo('sem resposta não derruba o app', (await enviarPara(ap, vapid, 'mailto:a@b.com', av)) === 0);
+  // avisar(): cria o aviso, envia e anota o resultado
+  const gravou = []; const DB = { prepare: (q) => ({ bind: (...v) => ({ q, v, run: async () => ({ meta: { changes: 1, last_row_id: 99 } }), all: async () => ({ results: [ap] }), first: async () => ({ valor: JSON.stringify(vapid) }) }), first: async () => ({ valor: JSON.stringify(vapid) }) }), batch: async (l) => { gravou.push(...l); } };
+  respostas = [410]; pedidos.length = 0;
+  certo('endereço vencido não conta como enviado e fica anotado', (await avisar({ DB }, 1, { titulo: 'T', texto: 'X' })).aparelhos === 0 && gravou[0].v[0] === 410);
+  respostas = [201]; certo('aviso novo sai com o texto', (await avisar({ DB }, 1, { titulo: 'T', texto: 'X' })).aparelhos === 1 && abrirMsg(pedidos[1].body).id === 99);
+  globalThis.fetch = rede; console.error = erro;
+}
 
 const pasta = 'testes/.banco';
 rmSync(pasta, { recursive: true, force: true });
@@ -366,6 +403,11 @@ try {
   const doMes = (await adm('GET', `/contas?ini=${m}-01&fim=${mQ}-28`)).contas.filter((c) => c.descricao === 'Fantasma');
   certo('a migração tira só a cobrança fantasma', doMes.length === 1 && doMes[0].id === 900 && doMes[0].cotas.length === nG);
   certo('e para a repetição sem conta', !(await adm('GET', '/fixas')).fixas.some((f) => f.id === 901) && (await adm('GET', '/fixas')).fixas.some((f) => f.id === 900));
+  // registro do aparelho para as notificações
+  const end = 'https://fcm.googleapis.com/fcm/send/teste1', chAp = { p256dh: 'B'.repeat(87), auth: 'a'.repeat(22) };
+  certo('registra o aparelho', (await ana('POST', '/push', { endereco: end, ...chAp })).vencido === false && (await ana('POST', '/push', { endereco: end, ...chAp })).vencido === false);
+  certo('endereço estranho é recusado', (await ana('POST', '/push', { endereco: 'https://exemplo.com/x', ...chAp })).s === 400 && (await ana('POST', '/push', { endereco: 'https://mail.google.com/x', ...chAp })).s === 400);
+  certo('remove o aparelho', (await ana('POST', '/push/remover', { endereco: end })).s === 200);
   // 2ª parte: com os limites ligados, a 11ª tentativa de entrar no mesmo minuto é barrada
   await desligar(srv); srv = await ligar(false);
   let barrou = 0, passou = 0;

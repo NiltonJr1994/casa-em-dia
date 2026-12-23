@@ -1,6 +1,6 @@
 // Ponto de partida: descobre quem está usando e mostra a tela do endereço (#inicio, #contas...).
 import { api, html, estado, icone, acoes, fechar, recado, guardar, carregarFotos } from './nucleo/base.js';
-import { conferirAvisos } from './nucleo/alarme.js';
+import { conferirAvisos, manterPush } from './nucleo/alarme.js';
 import * as porta from './telas/entrar.js';
 import { inicio } from './telas/inicio.js';
 import { contas, conta, fixas } from './telas/contas.js';
@@ -53,7 +53,7 @@ export async function comecar() {
   try { estado.eu = await api('GET', '/eu'); await carregarFotos(estado.eu.fotos); } catch (e) {
     try { const s = await api('GET', '/situacao'); if (!s.instalada) { app.innerHTML = porta.instalar(s.pedeCodigo); return; } } catch (x) { app.innerHTML = html`<p class="carregando">${x.message}</p>`; return; }
   }
-  await mostrar(); novidades();
+  await mostrar(); novidades(); manterPush().catch(() => {});
 }
 // Altura visível da tela (muda com a barra do navegador e com o teclado). O chat usa para caber inteiro.
 const medirTela = () => { const v = window.visualViewport; document.documentElement.style.setProperty('--alto', Math.round(v ? v.height : window.innerHeight) + 'px'); };

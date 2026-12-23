@@ -1,10 +1,9 @@
 // Avisos dentro do app + notificação no celular (Web Push).
-// O push vai "vazio": ao receber, o aparelho busca o texto aqui com a sessão da pessoa.
-// Assim nenhum valor passa pelos servidores do Google ou da Apple.
+// O envio em si (cifrado) está em push.js.
 import { agora } from './util.js';
+import { b64, enviarPara } from './push.js';
 
-const b64 = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const HOSTS_PUSH = /(^|\.)(googleapis\.com|push\.apple\.com|mozilla\.com|notify\.windows\.com)$/;
+const HOSTS_PUSH = /(^|\.)(googleapis\.com|jmt17\.google\.com|push\.apple\.com|mozilla\.com|notify\.windows\.com)$/;
 
 export function enderecoPushValido(e) {
   try { const u = new URL(e); return u.protocol === 'https:' && HOSTS_PUSH.test(u.hostname) && e.length < 1000; } catch { return false; }
@@ -24,25 +23,15 @@ async function chaves(env) {
 }
 export const chavePublica = async (env) => (await chaves(env)).publica;
 
-async function enviarPush(env, usuarioId) {
-  const { results } = await env.DB.prepare('SELECT * FROM aparelhos WHERE usuario_id = ?').bind(usuarioId).all();
+// Envia para todos os aparelhos da pessoa. Devolve quantos aceitaram.
+async function enviarPush(env, usuarioId, aviso) {
+  const { results } = await env.DB.prepare('SELECT * FROM aparelhos WHERE usuario_id = ? AND COALESCE(ultimo_status, 0) NOT IN (404, 410)').bind(usuarioId).all();
   if (!results.length) return 0;
-  const { publica, privada } = await chaves(env);
-  const k = await crypto.subtle.importKey('jwk', privada, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
-  const cod = new TextEncoder();
-  let enviados = 0;
-  for (const a of results) {
-    const corpo = b64(cod.encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' }))) + '.' + b64(cod.encode(JSON.stringify({
-      aud: new URL(a.endereco).origin, exp: Math.floor(Date.now() / 1000) + 43200, sub: env.CONTATO || 'mailto:contato@njsoftwares.com.br',
-    })));
-    const ass = b64(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, k, cod.encode(corpo)));
-    try {
-      const r = await fetch(a.endereco, { method: 'POST', headers: { Authorization: `vapid t=${corpo}.${ass}, k=${publica}`, TTL: '43200', Urgency: 'high' } });
-      if (r.ok) enviados++;
-      if (r.status === 404 || r.status === 410) await env.DB.prepare('DELETE FROM aparelhos WHERE id = ?').bind(a.id).run();
-    } catch (e) { console.error('push', e); }
-  }
-  return enviados;
+  const vapid = await chaves(env), contato = env.CONTATO || 'mailto:contato@njsoftwares.com.br';
+  const status = await Promise.all(results.map((a) => enviarPara(a, vapid, contato, aviso).catch((e) => { console.error('push', e); return 0; })));
+  // 404 ou 410 = endereço que não existe mais: para de enviar, e o app faz um registro novo quando a pessoa abrir.
+  await env.DB.batch(results.map((a, i) => env.DB.prepare('UPDATE aparelhos SET ultimo_status = ?, ultimo_em = ? WHERE id = ?').bind(status[i], agora(), a.id)));
+  return status.filter((x) => x >= 200 && x < 300).length;
 }
 
 // Cria o aviso. Se já existir um com a mesma "chave", não repete.
@@ -50,18 +39,18 @@ export async function avisar(env, usuarioId, { titulo, texto, link = 'inicio', a
   const r = await env.DB.prepare('INSERT OR IGNORE INTO avisos (usuario_id, chave, alarme, titulo, texto, link, criado_em) VALUES (?,?,?,?,?,?,?)')
     .bind(usuarioId, chave, alarme, titulo, texto, link, agora()).run();
   if (!r.meta.changes) return { novo: false, aparelhos: 0 };
-  return { novo: true, aparelhos: env.demo ? 0 : await enviarPush(env, usuarioId) };
+  return { novo: true, aparelhos: env.demo ? 0 : await enviarPush(env, usuarioId, { id: r.meta.last_row_id, titulo, texto, link, alarme }) };
 }
 
 // Mensagem do chat: toda mensagem gera notificação, como nos apps de conversa.
 // Fica um aviso só por pessoa (sempre o da última mensagem), para não encher a lista de avisos.
 export async function avisarChat(env, usuarioId, titulo, texto) {
   const chave = 'chat:' + usuarioId;
-  await env.DB.batch([
+  const [, r] = await env.DB.batch([
     env.DB.prepare('DELETE FROM avisos WHERE chave = ?').bind(chave),
     env.DB.prepare("INSERT INTO avisos (usuario_id, chave, alarme, titulo, texto, link, criado_em) VALUES (?,?,0,?,?,'chat',?)").bind(usuarioId, chave, titulo, texto, agora()),
   ]);
-  return env.demo ? 0 : enviarPush(env, usuarioId);
+  return env.demo ? 0 : enviarPush(env, usuarioId, { id: r.meta.last_row_id, titulo, texto, link: 'chat', alarme: 0 });
 }
 
 export async function avisarAdmins(env, casaId, aviso, menos = 0) {

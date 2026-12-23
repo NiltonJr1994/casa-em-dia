@@ -74,7 +74,12 @@ export default [
   ['GET', '/push', 'logado', async ({ env }) => ({ chave: await chavePublica(env) })],
   ['POST', '/push', 'logado', async ({ env, eu, corpo }) => {
     if (!enderecoPushValido(corpo.endereco)) throw new Erro('Este navegador não aceita notificações.');
-    await env.DB.prepare('INSERT INTO aparelhos (usuario_id, endereco) VALUES (?1, ?2) ON CONFLICT(endereco) DO UPDATE SET usuario_id = ?1').bind(eu.id, corpo.endereco).run();
+    // Chamada toda vez que o app abre. Só grava se algo mudou.
+    const chaveOk = (v, n) => (typeof v === 'string' && /^[A-Za-z0-9_-]+$/.test(v) && v.length === n ? v : null), p = chaveOk(corpo.p256dh, 87), a = chaveOk(corpo.auth, 22);
+    await env.DB.prepare(`INSERT INTO aparelhos (usuario_id, endereco, p256dh, auth) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(endereco) DO UPDATE SET usuario_id = ?1, p256dh = ?3, auth = ?4
+      WHERE usuario_id <> ?1 OR p256dh IS NOT ?3 OR auth IS NOT ?4`).bind(eu.id, corpo.endereco, p, a).run();
+    const x = await env.DB.prepare('SELECT ultimo_status FROM aparelhos WHERE endereco = ?').bind(corpo.endereco).first();
+    return { vencido: [404, 410].includes(x.ultimo_status) }; // o Google/Apple não aceita mais este endereço
   }],
   ['POST', '/push/remover', 'logado', async ({ env, eu, corpo }) => { await env.DB.prepare('DELETE FROM aparelhos WHERE usuario_id = ? AND endereco = ?').bind(eu.id, String(corpo.endereco || '')).run(); }],
   ['POST', '/push/teste', 'logado', async ({ env, eu }) => avisar(env, eu.id, { alarme: 1, titulo: 'Teste de lembrete', texto: 'Se você ouviu o som, está tudo certo.', link: 'avisos' })],

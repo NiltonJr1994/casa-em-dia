@@ -1,4 +1,4 @@
-# Casa em Dia (versão 0.6.2)
+# Casa em Dia (versão 0.7)
 
 Feito por N. J. Softwares. Contato: contato@njsoftwares.com.br
 
@@ -69,6 +69,12 @@ Sem isso, "Esqueci minha senha" avisa o administrador, que manda o link pelo Wha
 - **Feriados:** só os nacionais, Carnaval e Corpus Christi.
 - **Senhas:** a proteção foi ajustada ao plano grátis da Cloudflare. Ao vender, use o plano pago e aumente `VOLTAS` em `src/seguranca.js`.
 - **Bancos D1:** este projeto usa um banco por ambiente. O plano grátis tem limite por conta, veja quantos você já usa.
+
+## O que entrou na versão 0.7
+- **Notificações no aparelho:** quem já autorizou é registrado de novo toda vez que abre o app, então o aparelho não some mais da lista. Quem ainda não respondeu recebe um convite na tela de início (no máximo a cada 3 dias). Quem desligar em Mais > Lembretes e som continua desligado.
+- O texto vai dentro da notificação, cifrado: o Google e a Apple entregam, mas não leem.
+- O resultado do último envio fica em `aparelhos.ultimo_status` (201 = aceito; 404/410 = endereço vencido, o app troca sozinho; 0 = sem resposta).
+- Banco: migração `0009_push_com_texto.sql`.
 
 ## O que entrou na versão 0.6.2
 - **A divisão é conferida toda vez que alguém abre o início, as contas ou o Pix.** Conta "de todos" que não bate com quem mora na casa é acertada na hora, em dia ou vencida.
